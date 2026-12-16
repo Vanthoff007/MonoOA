@@ -1,0 +1,17 @@
+# Install PyTorch from the CPU index first (smaller, closer to the edge target):
+#   uv pip install torch==2.15.0 torchvision --index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0          # 2.16 removed torch.jit.script, which timm 0.6.x needs
+torchvision
+timm==0.6.13          # 0.6.x needed by MiDaS v3.1 Swin2; 0.6.12 fails on Python 3.11+
+opencv-python-headless
+pyyaml
+loguru                # imported by YOLOX
+tabulate              # imported by YOLOX
+psutil                # imported by YOLOX
+pytest
+markdown              # docs only: code/tools/md_to_pdf.py
+# evaluation / SAM 2.1
+pycocotools           # COCO AP
+hydra-core            # imported by SAM 2.1 for its model configs
+iopath                # SAM 2.1 dependency
+tqdm                  # SAM 2.1 dependency
