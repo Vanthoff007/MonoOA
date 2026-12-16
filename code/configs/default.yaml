@@ -1,0 +1,48 @@
+# Default settings for the single-image pipeline.
+# Paths are relative to the project root (the folder that holds code/, models/, data/).
+
+device: cpu            # cpu or cuda
+
+third_party:           # upstream repos cloned under third_party/ (not committed)
+  yolox: third_party/YOLOX
+  mobile_sam: third_party/MobileSAM
+  midas: third_party/MiDaS
+  depth_anything_v2: third_party/Depth-Anything-V2/metric_depth
+  sam2: third_party/sam2
+
+detector:
+  weights: models/yolox/yolox_nano.pth
+  input_size: 416      # YOLOX-Nano test size
+  depth_mult: 0.33
+  width_mult: 0.25
+  num_classes: 80      # COCO
+  conf_threshold: 0.35
+  nms_threshold: 0.45
+  keep_classes: []     # COCO names to keep, e.g. [person]; empty keeps all
+
+segmenter:
+  enabled: true
+  kind: mobile_sam     # mobile_sam or sam2
+  mobile_sam:
+    weights: models/sam/mobile_sam.pt
+  sam2:
+    weights: models/sam/sam2.1_hiera_tiny.pt
+    config: configs/sam2.1/sam2.1_hiera_t.yaml   # name inside the sam2 package
+
+depth:
+  kind: depth_anything_v2   # depth_anything_v2 (metres) or midas (relative, no metres)
+  depth_anything_v2:
+    encoder: vitb      # vits (Apache-2.0, 24.8M params) or vitb (CC BY-NC 4.0, 97.5M params)
+    weights:
+      vits: models/depth_anything/depth_anything_v2_metric_vkitti_vits.pth
+      vitb: models/depth_anything/depth_anything_v2_metric_vkitti_vitb.pth
+    max_depth: 80.0    # VKITTI (outdoor) metric model
+    input_size: 518
+  midas:
+    weights: models/midas/dpt_swin2_tiny_256.pt
+    model_type: dpt_swin2_tiny_256
+
+distance:
+  percentile: 10.0     # nearest-surface estimate: low percentile of metric depth inside the object
+  box_shrink: 0.2      # when no mask: use the inner box, trimmed by this fraction per side
+  min_pixels: 20       # fewer valid pixels than this gives no distance
