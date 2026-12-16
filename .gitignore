@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Large or non-redistributable files: fetch them as described in the READMEs
+data/
+outputs/
+models/**/*.pt
+models/**/*.pth
+third_party/*
+!third_party/README.md
