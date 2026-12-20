@@ -32,7 +32,7 @@ segmenter:
 depth:
   kind: depth_anything_v2   # depth_anything_v2 (metres) or midas (relative, no metres)
   depth_anything_v2:
-    encoder: vitb      # vits (Apache-2.0, 24.8M params) or vitb (CC BY-NC 4.0, 97.5M params)
+    encoder: vits      # vits (Apache-2.0, 24.8M params, chosen) or vitb (CC BY-NC 4.0, 97.5M params)
     weights:
       vits: models/depth_anything/depth_anything_v2_metric_vkitti_vits.pth
       vitb: models/depth_anything/depth_anything_v2_metric_vkitti_vitb.pth
