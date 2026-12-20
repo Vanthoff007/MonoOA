@@ -1,0 +1,184 @@
+"""Run detection + depth + distance on a video with TensorRT, and benchmark it.
+
+From the project root (no upstream model code needed; engines from build_engines.py):
+    .venv/bin/python code/realtime/run_video.py --video <path to video>
+    .venv/bin/python code/realtime/run_video.py --video <...> --depth-size 392 --save outputs/realtime/out.mp4
+The two engines run on separate CUDA streams at the same time. By default the CPU
+post-processing of frame t-1 also overlaps the GPU work of frame t (--no-pipeline turns
+this off). The video path is only ever a command-line argument.
+"""
+import argparse
+import resource
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from obstacle.coco_classes import COCO_CLASSES  # noqa: E402
+from obstacle.config import DEFAULT_CONFIG, load_config, resolve  # noqa: E402
+from realtime.build_engines import engine_path  # noqa: E402
+from realtime.post import Box, box_distance, yolox_decode, yolox_grids  # noqa: E402
+from realtime.prep import dav2_input, yolox_input  # noqa: E402
+from realtime.sizes import DAV2_SIZES, YOLOX_SIZE, onnx_name  # noqa: E402
+from realtime.stats import format_table, summarize_ms  # noqa: E402
+from realtime.trt_runtime import TrtEngine, gpu_memory_used_mb, init_cuda  # noqa: E402
+from realtime.video_source import VideoSource  # noqa: E402
+
+WARMUP = 10
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--video", required=True, help="path to a video file")
+    p.add_argument("--depth-size", default="518", choices=list(DAV2_SIZES),
+                   help="518 -> 392x518 input, 392 -> 294x392 input")
+    p.add_argument("--precision", default="fp16", choices=["fp16", "fp16all", "fp32"])
+    p.add_argument("--frames", type=int, default=0, help="stop after this many frames (0 = all)")
+    p.add_argument("--no-pipeline", action="store_true", help="do not overlap CPU and GPU work")
+    p.add_argument("--save", help="write an annotated video here")
+    p.add_argument("--show", action="store_true", help="show the annotated video in a window")
+    p.add_argument("--onnx-dir", default="models/onnx")
+    p.add_argument("--engines", default="models/trt")
+    p.add_argument("--config", default=str(DEFAULT_CONFIG))
+    return p.parse_args(argv)
+
+
+def draw(frame: np.ndarray, boxes: list[Box], fps: float) -> np.ndarray:
+    out = frame.copy()
+    for b in boxes:
+        x1, y1, x2, y2 = map(int, b.xyxy)
+        cv2.rectangle(out, (x1, y1), (x2, y2), (0, 255, 0), 2)
+        dist = "n/a" if b.distance is None else f"{b.distance:.1f} m"
+        cv2.putText(out, f"{COCO_CLASSES[b.class_id]} {dist}", (x1, max(12, y1 - 4)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    cv2.putText(out, f"{fps:.1f} FPS", (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+    return out
+
+
+class Postprocess:
+    """Decode boxes and read one distance per box from the depth map."""
+
+    def __init__(self, cfg: dict, frame_hw: tuple[int, int]):
+        d, dist = cfg["detector"], cfg["distance"]
+        keep = set(d.get("keep_classes") or [])
+        self.keep_ids = {COCO_CLASSES.index(n) for n in keep} or None
+        self.conf, self.nms = float(d["conf_threshold"]), float(d["nms_threshold"])
+        self.shrink, self.pct = float(dist["box_shrink"]), float(dist["percentile"])
+        self.min_px = int(dist["min_pixels"])
+        self.grids, self.strides = yolox_grids(YOLOX_SIZE)
+        self.hw = frame_hw
+
+    def __call__(self, raw, ratio, depth, times):
+        t0 = time.perf_counter()
+        boxes = yolox_decode(raw, self.grids, self.strides, ratio, self.hw, self.conf, self.nms,
+                             self.keep_ids)
+        t1 = time.perf_counter()
+        boxes = [Box(b.xyxy, b.score, b.class_id,
+                     box_distance(depth, b.xyxy, self.hw, self.shrink, self.pct, self.min_px))
+                 for b in boxes]
+        times["decode_nms"].append((t1 - t0) * 1e3)
+        times["distance"].append((time.perf_counter() - t1) * 1e3)
+        return boxes
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    cfg = load_config(Path(args.config))
+    onnx_dir, eng_dir = resolve(args.onnx_dir), resolve(args.engines)
+    init_cuda()
+    gpu0 = gpu_memory_used_mb()
+    det = TrtEngine(engine_path(onnx_dir / onnx_name("yolox"), eng_dir, args.precision))
+    dep = TrtEngine(engine_path(onnx_dir / onnx_name("dav2", args.depth_size), eng_dir,
+                                args.precision))
+    gpu_engines = gpu_memory_used_mb() - gpu0
+    dh, dw = DAV2_SIZES[args.depth_size]
+
+    src = VideoSource(args.video, args.frames)
+    fw, fh = src.size
+    post = Postprocess(cfg, (fh, fw))
+    writer = None
+    if args.save:
+        Path(args.save).parent.mkdir(parents=True, exist_ok=True)
+        writer = cv2.VideoWriter(args.save, cv2.VideoWriter_fourcc(*"mp4v"), src.fps, (fw, fh))
+    keys = ["decode", "prep_yolox", "prep_depth", "gpu_yolox", "gpu_depth", "gpu_wait",
+            "decode_nms", "distance", "frame"]
+    times = {k: [] for k in keys}
+    pending = None           # (frame, raw, ratio, depth) waiting for post-processing
+    n, fps_shown, t_start, t_prev = 0, 0.0, None, time.perf_counter()
+    peak_gpu = gpu_memory_used_mb()
+
+    def finish(item):
+        frame, raw, ratio, depth = item
+        boxes = post(raw, ratio, depth, times)
+        if writer is not None or args.show:
+            shown = draw(frame, boxes, fps_shown)
+            if writer is not None:
+                writer.write(shown)
+            if args.show:
+                cv2.imshow("MonoOA", shown)
+                cv2.waitKey(1)
+        return boxes
+
+    try:
+        for frame, decode_ms in src:
+            if n == WARMUP:
+                t_start = time.perf_counter()
+            times["decode"].append(decode_ms)
+            t0 = time.perf_counter()
+            _, ratio = yolox_input(frame, YOLOX_SIZE, out=det.input())
+            t1 = time.perf_counter()
+            dav2_input(frame, dh, dw, out=dep.input())
+            t2 = time.perf_counter()
+            det.launch()
+            dep.launch()
+            if pending is not None and not args.no_pipeline:
+                finish(pending)
+                pending = None
+            t3 = time.perf_counter()
+            times["gpu_yolox"].append(det.sync())
+            times["gpu_depth"].append(dep.sync())
+            t4 = time.perf_counter()
+            pending = (frame, det.output("raw").copy(), ratio, dep.output("depth")[0].copy())
+            if args.no_pipeline:
+                finish(pending)
+                pending = None
+            times["prep_yolox"].append((t1 - t0) * 1e3)
+            times["prep_depth"].append((t2 - t1) * 1e3)
+            times["gpu_wait"].append((t4 - t3) * 1e3)
+            now = time.perf_counter()
+            times["frame"].append((now - t_prev) * 1e3)
+            fps_shown = 0.9 * fps_shown + 0.1 * (1e3 / max(times["frame"][-1], 1e-3))
+            t_prev = now
+            n += 1
+            if n % 50 == 0:
+                peak_gpu = max(peak_gpu, gpu_memory_used_mb())
+        if pending is not None:
+            finish(pending)
+        t_end = time.perf_counter()
+    finally:
+        src.close()
+        if writer is not None:
+            writer.release()
+        det.close()
+        dep.close()
+
+    timed = n - WARMUP
+    if timed <= 0:
+        raise RuntimeError(f"only {n} frames read; need more than {WARMUP} for a benchmark")
+    fps = timed / (t_end - t_start)
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    print(f"frames {n} ({fw}x{fh}), depth input {dh}x{dw}, {args.precision}, "
+          f"pipeline {'off' if args.no_pipeline else 'on'}")
+    print(f"end-to-end: {fps:.1f} FPS over {timed} frames (first {WARMUP} skipped as warm-up)")
+    print(f"GPU memory: engines + buffers {gpu_engines:.0f} MB; whole GPU in use (all processes) "
+          f"peak {peak_gpu:.0f} MB")
+    print(f"CPU RAM: peak resident {rss:.0f} MB")
+    print(format_table(summarize_ms(times, skip=WARMUP)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
