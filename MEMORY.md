@@ -3,14 +3,19 @@
 ## Setup
 - Project name MonoOA; code on github.com/Vanthoff007/MonoOA (branch main). Repo licence is MIT (set by the person in the repo's first commit), not Apache-2.0 as noted earlier.
 - Only code, docs, notes and checksums are pushed; .gitignore keeps out .venv, data/, outputs/, weights and third_party clones.
-- Target: UAV obstacle avoidance on Qualcomm RB5 (QRB5165), monocular camera, classes trees/buildings/people, 5 m/s max, tight spaces.
+- Target: UAV obstacle avoidance, monocular camera, classes trees/buildings/people, 5 m/s max, tight spaces. Target board: Qualcomm RB5 (QRB5165). Other boards were compared on 2026-12-20 and dropped (see FEATURES.md, Decided against).
 - Folders: `code/` (pipeline, `code/tools/`), `docs/` (architecture.md/.pdf, datasets.md), `models/` (weights + SHA256SUMS), `third_party/` (upstream repos at pinned commits), `data/diode/` and `data/coco/` (test sets). Only `code/`, `docs/`, notes and `requirements.txt` are meant for git (see .gitignore).
 - Python env: `.venv` made with `uv` (system python has no ensurepip). PyTorch is the CPU build. Upstream code is imported via sys.path from paths in `code/configs/default.yaml`.
 
+## Current goal (person, 2026-12-20)
+- Whole pipeline at 25 to 30 FPS on the development laptop first. Reached 2026-12-20 (60 FPS at depth 392 x 518); next step is the person's call.
+- onnxconverter-common keeps original Cast(to=FLOAT) nodes, which breaks TensorRT 11 parsing; `build_engines.py` switches them to FP16 (1 per depth model).
+- Laptop: Intel Core Ultra 7 155H (16 cores / 22 threads, AVX2 + AVX-VNNI, no AVX-512), 30 GiB RAM, NVIDIA RTX A500 Laptop 4 GB (compute 8.6), Ubuntu 24.04. `.venv` torch is CPU-only.
+
 ## Decisions
 - Detector: YOLOX-Nano (Apache-2.0). Ultralytics YOLO not used: AGPL-3.0.
-- Segmentation in the prototype: MobileSAM, box-prompted. SAM 2.1 Tiny weights kept for offline labelling (no code wired yet).
-- Depth: Depth Anything V2 metric (outdoor/VKITTI, metres) is the default; MiDaS v3.1 Swin2-Tiny-256 as a relative-depth option. No OpenVINO (person's choice).
+- Segmentation in the prototype: MobileSAM or SAM 2.1 Tiny, box-prompted. Ablation 2026-12-17: masks gave no better distances than the inner box and cost 0.85 to 1.4 s more on CPU, so the assistant recommends boxes on the drone and SAM only for offline labelling. Waiting for the person's decision.
+- Depth: Depth Anything V2 metric ViT-S (outdoor/VKITTI, metres), picked by the person on 2026-12-20 after the fair check. MiDaS kept only as an evaluation baseline. No OpenVINO (person's choice).
 - MiDaS v2.1 Small not used: its code pulls a backbone through torch.hub (downloads and runs remote code at load time).
 - timm pinned to 0.6.13 (MiDaS v3.1 Swin2 needs 0.6.x; 0.6.12 breaks on Python 3.12) and torch pinned to 2.15.0 (2.16 removed torch.jit.script, used by timm 0.6.x).
 - Object distance = 10th percentile of metric depth inside the mask (inner 60% of the box without a mask): nearest-surface estimate.
@@ -20,9 +25,18 @@
 - Docs PDF: Mermaid rendered by the `mmdc` already installed on the dev machine; Markdown via the small `markdown` package. Re-run `code/tools/md_to_pdf.py` after editing the .md.
 
 - Ablation design (2026-12-17): depth = DA-V2 ViT-S / ViT-B / MiDaS (MiDaS aligned to GT per image = upper bound); region = inner box / MobileSAM / SAM 2.1; DIODE outdoor for depth + per-object distance (GT capped at 80 m, the model's max); COCO val2017 for box AP (all 5,000 at conf 0.01) and mask AP (572-image street subset at conf 0.35). Benchmarks: 4 CPU threads, one process per model.
+- 2026-12-20: the person chose to run a fair depth check (Depth Anything V2 aligned per image like MiDaS) before picking the depth model. Aligned scores use scale + shift in inverse depth, same as MiDaS. Result: DA V2 ViT-S aligned beats MiDaS aligned (details in ISSUE #11).
 - The assistant cannot run the upstream model code here (blocked by its safety mode); the person runs the commands and shares output.
 
+- 2026-12-20: the person first picked Raspberry Pi 5 + AI HAT+ 2 (Hailo-10H), then decided the same day to drop other hardware and stay on RB5. Comparison kept for reference: https://claude.ai/artifact/YWtiac6ce4EjjJwieVnz3X
+- 2026-12-20: runtime = TensorRT on the laptop GPU now, SNPE / QNN for RB5 later. One shared ONNX export, kept SNPE-friendly (static shapes, standard opset, no custom ops). FPS target raised to 25 to 30 (was 10 to 15). Person asked for the best model pair and the most optimised runtime.
+
+- 2026-12-20: real-time code lives in `code/realtime/` and avoids torch at run time (TensorRT + cuda-bindings driver API only). Box decoding and NMS in numpy/OpenCV, so the YOLOX ONNX has no decode step (simpler for SNPE). Distance is read from the depth map at model resolution with the box scaled down, instead of upsampling depth to 640 x 480 (cheaper; difference vs upsampled reported by `check_engines.py`).
+- onnxconverter-common 1.16.0 (MIT, 90 kB) added for the FP16 ONNX copy, because TensorRT 11 dropped the FP16 flag. Reported to the person after install.
+
 ## Guesses
+- 2026-12-20: Depth Anything V2 engine sizes 392 x 518 and 294 x 392 (H x W, 4:3) instead of upstream's 518 x 686 for 640 x 480; the accuracy cost is measured by `check_engines.py` against the upstream size.
+- 2026-12-20: "YOLO" in the hardware brief read as YOLOX-Nano/Tiny (licence, as before); models assumed Depth Anything V2 Small + YOLOX until the best pair is chosen.
 - 2026-12-17: "yolo" read as YOLOX-Nano, not Ultralytics, because of licensing.
 - 2026-12-17: Picked MiDaS Swin2-Tiny-256 (MiDaS README's embedded pick) over LeViT-224.
 
