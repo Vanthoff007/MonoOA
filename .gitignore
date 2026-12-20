@@ -10,3 +10,5 @@ models/**/*.pt
 models/**/*.pth
 third_party/*
 !third_party/README.md
+models/**/*.onnx
+models/**/*.engine
