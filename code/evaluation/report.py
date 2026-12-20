@@ -60,20 +60,48 @@ def model_section() -> list[str]:
         ["Model", "Params", "File MB", "Licence", "Median ms", "p90 ms", "Extra memory MB"], rows)
 
 
-def diode_section() -> list[str]:
-    out = ["", "## Depth accuracy on DIODE outdoor (metric laser ground truth, 0 to 80 m)", ""]
-    dense = load("diode_dense.json")
+RANGES = ((0.0, 10.0), (10.0, 20.0), (20.0, 80.0))  # ground-truth distance bands, metres
+
+
+def depth_name(key: str) -> str:
+    """Display name of a depth result key, e.g. 'dav2_vits_aligned'."""
+    base = key[: -len("_aligned")] if key.endswith("_aligned") else key
+    name = MODELS[base][0]
+    if key.endswith("_aligned") or base == "midas":
+        name += " (aligned per image)"
+    return name
+
+
+def _depth_keys(keys) -> list[str]:
+    """Depth result keys in a stable order: each model raw, then aligned."""
+    order = [k for d in DEPTH_VARIANTS for k in (d, f"{d}_aligned")]
+    return [k for k in order if k in set(keys)]
+
+
+def _errors_row(pairs):
+    p, g = map(np.array, zip(*pairs))
+    e = depth_errors(p, g)
+    return [e["n"], f(e["abs_rel"]), f(e["rmse"], 2), f(e["delta1"])]
+
+
+def diode_section(suffix: str = "", title: str = None) -> list[str]:
+    title = title or "Depth accuracy on DIODE outdoor (metric laser ground truth, 0 to 80 m)"
+    out = ["", f"## {title}", ""]
+    dense = load(f"diode_dense{suffix}.json")
     if dense:
         out += table(["Depth model", "Images", "AbsRel", "RMSE m", "delta1"],
-                     [[MODELS[d][0], v.get("images"), f(v.get("abs_rel")), f(v.get("rmse"), 2),
-                       f(v.get("delta1"))] for d, v in dense.items()])
-        out += ["", "MiDaS is aligned to the ground truth per image (scale and shift), which is "
-                "not possible on the drone. Its numbers are an upper bound."]
-    counts = load("diode_detections.json") or {}
+                     [[depth_name(d), dense[d].get("images"), f(dense[d].get("abs_rel")),
+                       f(dense[d].get("rmse"), 2), f(dense[d].get("delta1"))]
+                      for d in _depth_keys(dense)])
+        out += ["", "\"Aligned per image\" means scale and shift fitted to the ground truth on "
+                "every image (MiDaS always; metric models as a second score). That is not possible "
+                "on the drone, so aligned numbers are an upper bound. Compare aligned with aligned "
+                "for depth quality, and raw metric numbers for what the drone would see."]
+    counts = load(f"diode_detections{suffix}.json") or {}
     n_dets = sum(len(v) for v in counts.values())
     out += ["", f"Detections on DIODE outdoor (conf as in default.yaml): {n_dets} objects in "
             f"{sum(1 for v in counts.values() if v)} of {len(counts)} images."]
-    rows = load("diode_objects.json")
+    rows = load(f"diode_objects{suffix}.json")
     if not rows:
         return out + ["", "No per-object results."]
     out += ["", "### Per-object distance (10th percentile of depth inside the region)", ""]
@@ -81,20 +109,32 @@ def diode_section() -> list[str]:
     for r in rows:
         if r["pred"] is not None:
             groups[(r["region"], r["depth"])].append((r["pred"], r["gt"]))
-    body = []
-    for region in REGIONS:
-        for d in DEPTH_VARIANTS:
-            pairs = groups.get((region, d))
-            if pairs:
-                p, g = map(np.array, zip(*pairs))
-                e = depth_errors(p, g)
-                body.append([region, MODELS[d][0], e["n"], f(e["abs_rel"]), f(e["rmse"], 2),
-                             f(e["delta1"])])
+    keys = _depth_keys({d for _, d in groups})
+    body = [[region, depth_name(d), *_errors_row(groups[(region, d)])]
+            for region in REGIONS for d in keys if groups.get((region, d))]
     out += table(["Region", "Depth model", "Objects", "AbsRel", "RMSE m", "delta1"], body)
+    out += _range_section(groups, keys)
     out += ["", f"Objects detected on DIODE outdoor: "
             f"{len({(r['image'], r['label'], r['score']) for r in rows})}; labels: "
             + ", ".join(f"{k} {v}" for k, v in _label_counts(rows).items())]
-    return out + _box_vs_mask(rows)
+    if any(r["region"] != "box" for r in rows):
+        out += _box_vs_mask(rows)
+    return out
+
+
+def _range_section(groups, keys) -> list[str]:
+    """Box-region distance errors split by true distance: near objects matter most."""
+    out = ["", "### Per-object distance by true distance (box regions)", ""]
+    body = []
+    for lo, hi in RANGES:
+        for d in keys:
+            pairs = [(p, g) for p, g in groups.get(("box", d), []) if lo <= g < hi]
+            if pairs:
+                ratio = float(np.median([p / g for p, g in pairs]))
+                body.append([f"{lo:.0f} to {hi:.0f} m", depth_name(d), *_errors_row(pairs),
+                             f(ratio, 2)])
+    return out + table(["True distance", "Depth model", "Objects", "AbsRel", "RMSE m", "delta1",
+                        "Median predicted / true"], body)
 
 
 def _label_counts(rows) -> dict:
@@ -146,7 +186,10 @@ def coco_section() -> list[str]:
 
 
 def main() -> None:
-    lines = ["# Ablation results (generated)", ""] + model_section() + diode_section() + coco_section()
+    lines = ["# Ablation results (generated)", ""] + model_section() + diode_section()
+    if load("diode_dense_fair.json"):
+        lines += diode_section("_fair", "Fair depth check on DIODE outdoor (eval_diode.py --tag fair)")
+    lines += coco_section()
     path = OUT_DIR / "report.md"
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

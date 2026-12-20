@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from evaluation.metrics import align_inverse_depth, depth_errors, inverse_to_depth, summarise
+from evaluation.metrics import (align_inverse_depth, align_metric_depth, depth_errors,
+                                inverse_to_depth, summarise)
 
 
 def test_depth_errors_perfect_and_known():
@@ -36,3 +37,10 @@ def test_summarise_means():
     s = summarise([{"abs_rel": 0.1, "n": 5}, {"abs_rel": 0.3, "n": 9}])
     assert s == {"abs_rel": pytest.approx(0.2), "images": 2}
     assert summarise([]) == {"images": 0}
+
+
+def test_align_metric_depth_removes_scale_error():
+    gt = np.linspace(2.0, 50.0, 100).reshape(10, 10)
+    pred = 1.4 * gt  # metric model that reads everything 40 % too far
+    valid = np.ones_like(gt, dtype=bool)
+    assert np.allclose(align_metric_depth(pred, gt, valid, 80.0), gt)

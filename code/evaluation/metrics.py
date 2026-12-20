@@ -37,6 +37,18 @@ def inverse_to_depth(pred_inv: np.ndarray, s: float, t: float, max_depth: float)
     return np.clip(1.0 / np.maximum(inv, 1.0 / max_depth), EPS, max_depth)
 
 
+def align_metric_depth(pred_depth: np.ndarray, gt_depth: np.ndarray, valid: np.ndarray,
+                       max_depth: float) -> np.ndarray:
+    """Metric depth map re-scaled the same way as relative depth (scale and shift in inverse depth).
+
+    Used to compare a metric model with MiDaS on equal terms. Upper bound, like MiDaS:
+    it uses the ground truth.
+    """
+    inv = 1.0 / np.maximum(pred_depth, EPS)
+    s, t = align_inverse_depth(inv[valid], gt_depth[valid])
+    return inverse_to_depth(inv, s, t, max_depth)
+
+
 def summarise(values: list[dict[str, float]]) -> dict[str, float]:
     """Mean of per-image metrics (each metric averaged over images)."""
     if not values:
