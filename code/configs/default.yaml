@@ -46,3 +46,31 @@ distance:
   percentile: 10.0     # nearest-surface estimate: low percentile of metric depth inside the object
   box_shrink: 0.2      # when no mask: use the inner box, trimmed by this fraction per side
   min_pixels: 20       # fewer valid pixels than this gives no distance
+
+advisor:               # forward-view demo (run_video.py --advise); advice only, no flight controller
+  rows: 3              # depth map split into rows x cols sectors; centre column = flight path
+  cols: 3              # odd number, at least 3
+  ignore_bottom_rows: 1  # used only when no ground plane is found: bottom row treated as ground
+  percentile: 5.0      # nearest-surface estimate per sector
+  stop_m: 10.0         # obstacle in the path closer than this -> turn/climb if a side is clear, else STOP
+  slow_m: 20.0         # closer than this -> SLOW
+  clear_m: 20.0        # a side (left/right/up) counts as clear beyond this
+  person_stop_m: 15.0  # a person in the path closer than this blocks it
+  display_max_m: 40.0 # depth colour scale in the demo video (display only)
+  min_cell_fraction: 0.01  # a sector needs this share of above-ground pixels to count
+  distance_margin: 1.5 # all thresholds x 1.5: the depth model reads ~1.34x too far (ISSUE #30)
+  stats_stride: 2      # every 2nd pixel per axis for sector statistics (4x fewer pixels)
+  hold_frames: 3       # a new command must repeat this many frames before it is shown (STOP is immediate)
+
+ground:                # ground removal for the forward-view demo (realtime/ground.py)
+  enabled: true
+  hfov_deg: 90.0       # forward camera horizontal field of view (TartanAir and the AirSim brief use 90)
+  min_height_m: 0.5    # pixels higher than this above the fitted ground are obstacles
+  sample_from_row: 0.5 # fit the ground on the lower half of the image
+  sample_stride: 8
+  inlier_m: 0.3        # tuned on 438 TartanAir frames (2026-12-21)
+  iterations: 60
+  max_tilt_deg: 35.0   # ground normal must be within this of the camera's up direction
+  min_inlier_frac: 0.3
+  max_depth_m: 20.0
+  seed: 0

@@ -3,6 +3,10 @@
 From the project root (no upstream model code needed; engines from build_engines.py):
     .venv/bin/python code/realtime/run_video.py --video <path to video>
     .venv/bin/python code/realtime/run_video.py --video <...> --depth-size 392 --save outputs/realtime/out.mp4
+    .venv/bin/python code/realtime/run_video.py --video <forward video> --advise \
+        --save outputs/realtime/demo.mp4 --log outputs/realtime/commands.csv
+--advise turns on the forward-view demo: one drone command per frame (advice only), shown
+top-left, with detections and the depth map side by side in the saved/shown video.
 The two engines run on separate CUDA streams at the same time. By default the CPU
 post-processing of frame t-1 also overlaps the GPU work of frame t (--no-pipeline turns
 this off). The video path is only ever a command-line argument.
@@ -19,8 +23,11 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from obstacle.coco_classes import COCO_CLASSES  # noqa: E402
 from obstacle.config import DEFAULT_CONFIG, load_config, resolve  # noqa: E402
+from realtime.advisor import AdvisorConfig, CommandFilter, decide  # noqa: E402
 from realtime.build_engines import engine_path  # noqa: E402
+from realtime.ground import GroundConfig, obstacle_mask  # noqa: E402
 from realtime.post import Box, box_distance, yolox_decode, yolox_grids  # noqa: E402
+from realtime.render import compose  # noqa: E402
 from realtime.prep import dav2_input, yolox_input  # noqa: E402
 from realtime.sizes import DAV2_SIZES, YOLOX_SIZE, onnx_name  # noqa: E402
 from realtime.stats import format_table, summarize_ms  # noqa: E402
@@ -40,13 +47,60 @@ def parse_args(argv=None):
     p.add_argument("--no-pipeline", action="store_true", help="do not overlap CPU and GPU work")
     p.add_argument("--save", help="write an annotated video here")
     p.add_argument("--show", action="store_true", help="show the annotated video in a window")
+    p.add_argument("--advise", action="store_true",
+                   help="forward-view demo: per-frame command + side-by-side depth view")
+    p.add_argument("--log", help="with --advise: write per-frame commands to this CSV file")
     p.add_argument("--onnx-dir", default="models/onnx")
     p.add_argument("--engines", default="models/trt")
     p.add_argument("--config", default=str(DEFAULT_CONFIG))
     return p.parse_args(argv)
 
 
-def draw(frame: np.ndarray, boxes: list[Box], fps: float) -> np.ndarray:
+def people_in_path(boxes: list[Box], frame_w: int, cols: int) -> list[float]:
+    """Distances of people whose box centre lies in the centre column of the advisor grid."""
+    x1, x2 = frame_w * (cols // 2) / cols, frame_w * (cols // 2 + 1) / cols
+    return [b.distance for b in boxes
+            if COCO_CLASSES[b.class_id] == "person" and b.distance is not None
+            and x1 <= (b.xyxy[0] + b.xyxy[2]) / 2 < x2]
+
+
+class Advise:
+    """Per-frame command from depth + people, filtered against flicker, logged to CSV."""
+
+    def __init__(self, cfg: dict, frame_w: int, log_path):
+        self.cfg = AdvisorConfig.from_dict(cfg.get("advisor", {}))
+        self.max_m = float(cfg.get("advisor", {}).get(
+            "display_max_m", cfg["depth"]["depth_anything_v2"]["max_depth"]))
+        self.ground = GroundConfig.from_dict(cfg.get("ground", {}))
+        self.filter = CommandFilter(self.cfg.hold_frames)
+        self.frame_w = frame_w
+        self.log = None
+        self.n = 0
+        if log_path:
+            Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+            self.log = open(log_path, "w")
+            self.log.write("frame,command,proposed,ahead_m,reason\n")
+
+    def __call__(self, depth, boxes, times):
+        t0 = time.perf_counter()
+        keep = None
+        if self.ground.enabled:
+            keep, found = obstacle_mask(depth, self.ground)
+            keep = keep if found else None          # no ground found: ignore bottom rows
+        d = decide(depth, self.cfg, people_in_path(boxes, self.frame_w, self.cfg.cols), keep)
+        cmd = self.filter(d.command)
+        times["advise"].append((time.perf_counter() - t0) * 1e3)
+        if self.log is not None:
+            self.log.write(f"{self.n},{cmd},{d.command},{d.ahead_m:.2f},\"{d.reason}\"\n")
+        self.n += 1
+        return d, cmd, keep
+
+    def close(self):
+        if self.log is not None:
+            self.log.close()
+
+
+def draw(frame: np.ndarray, boxes: list[Box], fps: float, show_fps: bool = True) -> np.ndarray:
     out = frame.copy()
     for b in boxes:
         x1, y1, x2, y2 = map(int, b.xyxy)
@@ -54,7 +108,8 @@ def draw(frame: np.ndarray, boxes: list[Box], fps: float) -> np.ndarray:
         dist = "n/a" if b.distance is None else f"{b.distance:.1f} m"
         cv2.putText(out, f"{COCO_CLASSES[b.class_id]} {dist}", (x1, max(12, y1 - 4)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
-    cv2.putText(out, f"{fps:.1f} FPS", (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+    if show_fps:
+        cv2.putText(out, f"{fps:.1f} FPS", (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
     return out
 
 
@@ -99,12 +154,16 @@ def main(argv=None) -> int:
     src = VideoSource(args.video, args.frames)
     fw, fh = src.size
     post = Postprocess(cfg, (fh, fw))
+    advise = Advise(cfg, fw, args.log) if args.advise else None
     writer = None
     if args.save:
         Path(args.save).parent.mkdir(parents=True, exist_ok=True)
-        writer = cv2.VideoWriter(args.save, cv2.VideoWriter_fourcc(*"mp4v"), src.fps, (fw, fh))
+        out_w = 2 * fw if advise else fw
+        writer = cv2.VideoWriter(args.save, cv2.VideoWriter_fourcc(*"mp4v"), src.fps, (out_w, fh))
+        if not writer.isOpened():
+            raise OSError(f"could not open video writer for {args.save}")
     keys = ["decode", "prep_yolox", "prep_depth", "gpu_yolox", "gpu_depth", "gpu_wait",
-            "decode_nms", "distance", "frame"]
+            "decode_nms", "distance", "advise", "frame"]
     times = {k: [] for k in keys}
     pending = None           # (frame, raw, ratio, depth) waiting for post-processing
     n, fps_shown, t_start, t_prev = 0, 0.0, None, time.perf_counter()
@@ -113,8 +172,14 @@ def main(argv=None) -> int:
     def finish(item):
         frame, raw, ratio, depth = item
         boxes = post(raw, ratio, depth, times)
+        decision = advise(depth, boxes, times) if advise else None
         if writer is not None or args.show:
-            shown = draw(frame, boxes, fps_shown)
+            if decision is not None:
+                d, cmd, keep = decision
+                shown = compose(draw(frame, boxes, fps_shown, show_fps=False), depth, d, cmd,
+                                advise.max_m, fps_shown, keep)
+            else:
+                shown = draw(frame, boxes, fps_shown)
             if writer is not None:
                 writer.write(shown)
             if args.show:
@@ -162,6 +227,8 @@ def main(argv=None) -> int:
         src.close()
         if writer is not None:
             writer.release()
+        if advise is not None:
+            advise.close()
         det.close()
         dep.close()
 
