@@ -1,0 +1,30 @@
+# Settings for building the top-down (aerial) training set and fine-tuning YOLOX.
+# Dataset folders and the output folder are command-line arguments, never stored here.
+
+classes: [person, tree, building]   # output class order = YOLOX class ids 0, 1, 2
+
+visdrone:
+  # VisDrone-DET categories (official toolkit): 0 ignored region, 1 pedestrian, 2 people,
+  # 3 bicycle, 4 car, 5 van, 6 truck, 7 tricycle, 8 awning-tricycle, 9 bus, 10 motor, 11 others.
+  category_map: {1: person, 2: person}   # VisDrone id -> our class; other ids are dropped
+  skip_score_zero: true                  # ground-truth score 0 marks a box the evaluation ignores
+  max_truncation: 1                      # 0 none, 1 partial (1-50%); higher is dropped
+  min_box_side: 2                        # pixels, in the resized image
+
+semantic_drone:
+  # Class names as written in the dataset's own class_dict.csv (name, r, g, b).
+  class_map: {person: person, tree: tree, roof: building}
+  min_component_area: 0.0005   # fraction of the image area; smaller blobs are dropped
+  morph_close_px: 5            # closes small gaps inside a mask before splitting it into blobs
+
+resize:
+  max_side: 1333   # longest image side after resizing (VisDrone ~2000, Semantic Drone 6000)
+  jpeg_quality: 92
+
+split:
+  val_fraction: 0.1   # used when a source has no separate validation split
+  seed: 0
+
+frames:            # sampling your own videos for labelling
+  every_n: 25      # one frame per second at 25 fps
+  max_frames: 300
