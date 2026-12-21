@@ -13,6 +13,10 @@
 - Laptop: Intel Core Ultra 7 155H (16 cores / 22 threads, AVX2 + AVX-VNNI, no AVX-512), 30 GiB RAM, NVIDIA RTX A500 Laptop 4 GB (compute 8.6), Ubuntu 24.04. `.venv` torch is CPU-only.
 
 ## Decisions
+- 2026-12-21: the person says this is a non-commercial hobby project to open source, and they can change the GitHub licence if needed. So non-commercial training data is acceptable. Same day they chose the mixed plan: VisDrone + Semantic Drone Dataset + own labelled frames; code stays MIT, weights published separately under the datasets' terms. Then (same day) they said they would rather avoid training: training and the CUDA PyTorch install are on hold; `code/aerial/` stays as written, uncommitted.
+- 2026-12-21: the person moved the focus to a front-view (forward camera) obstacle-avoidance proof of concept; top-down work is on hold. The person specified it: per-frame command for the drone printed top-left, detections and depth side by side, no flight controller yet; find data + camera parameters, or describe a video for them to record in AirSim (CityEnviron or Neighborhood maps). Built in `run_video.py --advise` + `realtime/advisor.py` + `realtime/ground.py` + `realtime/render.py`. Person chose both TartanAir download and their own AirSim recording (2026-12-21). TartanAir via Hugging Face (theairlabcmu/tartanair) because the AirLab server timed out; data in `data/tartanair/` (git-ignored).
+- 2026-12-22: the person asked to fix existing front-view issues while they record AirSim; safety margin x1.5 chosen by the assistant (held-out split), trade-off table in ISSUE #30 so the person can pick another value.
+- 2026-12-22: the AirSim work happens in a separate project that cannot see this repo, so `docs/airsim_recording.md` must stay self-contained (no repo paths or scripts); the in-repo processing steps for handed-over runs live in README.
 - Detector: YOLOX-Nano (Apache-2.0). Ultralytics YOLO not used: AGPL-3.0.
 - Segmentation in the prototype: MobileSAM or SAM 2.1 Tiny, box-prompted. Ablation 2026-12-17: masks gave no better distances than the inner box and cost 0.85 to 1.4 s more on CPU, so the assistant recommends boxes on the drone and SAM only for offline labelling. Waiting for the person's decision.
 - Depth: Depth Anything V2 metric ViT-S (outdoor/VKITTI, metres), picked by the person on 2026-12-20 after the fair check. MiDaS kept only as an evaluation baseline. No OpenVINO (person's choice).
@@ -35,6 +39,8 @@
 - onnxconverter-common 1.16.0 (MIT, 90 kB) added for the FP16 ONNX copy, because TensorRT 11 dropped the FP16 flag. Reported to the person after install.
 
 ## Guesses
+- 2026-12-21 forward demo: camera assumed level, 90 degree FOV (AirSim/TartanAir default); thresholds stop 10 m / slow 20 m / clear 20 m / person 15 m for 5 m/s; test clip built from DIODE outdoor photos only checks plumbing and speed. Ground fit settings (inlier 0.3 m, fit depth under 20 m, max tilt 35 degrees, 30% inliers) picked from a small sweep on 438 TartanAir frames; TartanAir frame rate not stated, videos made at 10 fps.
+- 2026-12-21 (top-down detector, `code/configs/aerial.yaml`): images resized to 1333 px longest side; blob min area 0.05% of image; 5 px mask close; 100 epochs, last 15 without augmentation, eval every 5; Semantic Drone 'roof' stands in for 'building'; VisDrone ids 1+2 -> person. Folder layouts assumed: VisDrone zips hold images/ + annotations/; Semantic Drone gives RGB label PNGs + class_dict.csv (colours read from that file, not hard-coded).
 - 2026-12-20: Depth Anything V2 engine sizes 392 x 518 and 294 x 392 (H x W, 4:3) instead of upstream's 518 x 686 for 640 x 480; the accuracy cost is measured by `check_engines.py` against the upstream size.
 - 2026-12-20: "YOLO" in the hardware brief read as YOLOX-Nano/Tiny (licence, as before); models assumed Depth Anything V2 Small + YOLOX until the best pair is chosen.
 - 2026-12-17: "yolo" read as YOLOX-Nano, not Ultralytics, because of licensing.

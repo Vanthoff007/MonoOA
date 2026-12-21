@@ -72,6 +72,64 @@ Needs an NVIDIA GPU and the TensorRT lines in `requirements.txt`.
 The ONNX files use opset 17 and no custom ops so the same files can later be converted for
 the Qualcomm RB5 with SNPE / QNN.
 
+## Forward-view demo (drone commands)
+
+`run_video.py --advise` reads a forward-facing video and prints one command per frame in the
+top-left corner (FORWARD, SLOW, LEFT, RIGHT, UP or STOP), with detections on the left and the
+depth map with per-sector distances on the right. It is advice only; nothing is sent to a drone.
+
+```bash
+.venv/bin/python code/realtime/run_video.py --video <forward video> --advise --save outputs/realtime/demo.mp4 --log outputs/realtime/commands.csv
+```
+
+The ground (road, grass) is found by fitting a plane to the depth and is not counted as an
+obstacle; it is tinted green in the depth view. Thresholds are under `advisor:` and `ground:` in
+`code/configs/default.yaml`. To score the commands against true depth (TartanAir `.npy` or AirSim
+`.pfm`), run `code/realtime/check_advisor.py --images <frames> --depth <true depth>`. To record a
+test video in AirSim, see `docs/airsim_recording.md` (written to be used on its own, outside
+this repo). For a handed-over AirSim run folder (`images/` with `.png` colour and `.pfm` depth):
+
+```bash
+mkdir -p <run>/colour <run>/depth
+mv <run>/images/img_front_center_0_*.png <run>/colour/ && mv <run>/images/img_front_center_1_*.pfm <run>/depth/
+.venv/bin/python code/tools/frames_to_video.py <run>/colour <run>/run.mp4
+.venv/bin/python code/realtime/run_video.py --video <run>/run.mp4 --advise --save outputs/airsim/run_demo.mp4 --log outputs/airsim/run_commands.csv
+.venv/bin/python code/realtime/check_advisor.py --images <run>/colour --depth <run>/depth --out outputs/airsim/run_check.md
+```
+
+### Repeatable tests
+
+Commands are deterministic: the same video and config give byte-identical command logs. Speed is
+not (power source, CPU governor, GPU clock and temperature change it), so benchmark with repeats
+and keep the machine state with the result:
+
+```bash
+.venv/bin/python code/tools/tartanair_sample.py data/tartanair/extracted/neighborhood/Easy data/tartanair/sample10
+.venv/bin/python code/realtime/check_advisor.py --images data/tartanair/sample10/img --depth data/tartanair/sample10/dep --out outputs/tartanair/all_check.md
+.venv/bin/python code/realtime/bench.py --video <video> --repeats 5 --out outputs/realtime/bench.md
+```
+
+For the fairest speed numbers: laptop on mains power, CPU governor `performance`, nothing else
+using the GPU, and compare only reports from the same engine files (their SHA-256 is in the report).
+
+## Top-down detector (person, tree, building)
+
+YOLOX-Nano trained on COCO finds almost nothing in straight-down drone video. `code/aerial/` builds a
+3-class training set from top-down sources and fine-tunes YOLOX with the upstream trainer.
+
+1. Get the data (not in this repo): VisDrone2019-DET train and val (github.com/VisDrone/VisDrone-Dataset,
+   1.44 GB + 0.07 GB) and the Semantic Drone Dataset (TU Graz, application form). Both are for
+   non-commercial use; check their terms before sharing anything trained on them.
+2. Pick frames from your own flights to label (one per second by default), label them in a tool
+   such as CVAT and export COCO json:
+   `python code/aerial/sample_frames.py <video> --out <frames folder>`
+3. Build the set: `python code/aerial/build_dataset.py --out <data>/aerial --visdrone-train ... --visdrone-val ... --sdd-images ... --sdd-labels ... --sdd-class-dict ... --own-coco ... --own-images ...`
+   (each source is optional; settings in `code/configs/aerial.yaml`).
+4. Train (needs a CUDA build of PyTorch):
+   `AERIAL_DATA_DIR=<data>/aerial python third_party/YOLOX/tools/train.py -f code/aerial/yolox_aerial.py -d 1 -b 16 --fp16 -c models/yolox/yolox_nano.pth`
+
+Trained weights follow the training data's licence, not this repo's MIT licence.
+
 ## Tests
 
     .venv/bin/python -m pytest -q code/tests
