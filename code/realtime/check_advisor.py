@@ -1,0 +1,147 @@
+"""Score the forward-view advisor against true depth (TartanAir .npy or AirSim .pfm).
+
+For each frame: run the depth engine, then compare (a) depth AbsRel against the true depth,
+(b) per-sector distances, and (c) the command from predicted depth vs from true depth.
+"Unsafe" = true depth says the path is blocked (turn/climb/STOP) but the prediction says
+FORWARD or SLOW. "Over-cautious" = the reverse. No command filter: raw per-frame commands.
+
+From the project root (no upstream model code needed):
+    .venv/bin/python code/realtime/check_advisor.py --images <frames dir> --depth <true depth dir> \
+        --out outputs/realtime/advisor_check.md
+Frames and depth files are paired by sorted order; both folders must hold the same count.
+"""
+import argparse
+import dataclasses
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from obstacle.config import DEFAULT_CONFIG, load_config, resolve  # noqa: E402
+from realtime.advisor import FORWARD, SLOW, AdvisorConfig, decide  # noqa: E402
+from realtime.build_engines import engine_path  # noqa: E402
+from realtime.ground import GroundConfig, obstacle_mask  # noqa: E402
+from realtime.prep import dav2_input  # noqa: E402
+from realtime.sizes import DAV2_SIZES, onnx_name  # noqa: E402
+from realtime.trt_runtime import TrtEngine, init_cuda  # noqa: E402
+
+IMG_EXT = {".png", ".jpg", ".jpeg"}
+DEPTH_EXT = {".npy", ".pfm"}
+GO = {FORWARD, SLOW}
+
+
+def load_depth(path: Path) -> np.ndarray:
+    if path.suffix == ".npy":
+        d = np.load(path, allow_pickle=False)
+    else:
+        d = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        if d is None:
+            raise OSError(f"could not read depth {path}")
+    d = np.asarray(d, dtype=np.float32)
+    if d.ndim == 3:
+        d = d[..., 0]
+    return d
+
+
+def _files(d: Path, ext: set) -> list:
+    if not d.is_dir():
+        raise FileNotFoundError(f"not a folder: {d}")
+    return sorted(p for p in d.iterdir() if p.suffix.lower() in ext)
+
+
+def summarize(rows: list) -> dict:
+    """rows: (abs_rel, sector_abs_rel, cmd_pred, cmd_true) per frame."""
+    n = len(rows)
+    agree = sum(r[2] == r[3] for r in rows)
+    unsafe = sum(r[3] not in GO and r[2] in GO for r in rows)
+    cautious = sum(r[3] in GO and r[2] not in GO for r in rows)
+    return {"frames": n, "abs_rel": float(np.nanmean([r[0] for r in rows])),
+            "sector_abs_rel": float(np.nanmean([r[1] for r in rows])),
+            "agree": agree / n, "unsafe": unsafe / n, "over_cautious": cautious / n}
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--images", type=Path, required=True)
+    p.add_argument("--depth", type=Path, required=True)
+    p.add_argument("--depth-size", default="518", choices=list(DAV2_SIZES))
+    p.add_argument("--precision", default="fp16", choices=["fp16", "fp16all", "fp32"])
+    p.add_argument("--every-n", type=int, default=1, help="use every n-th frame")
+    p.add_argument("--onnx-dir", default="models/onnx")
+    p.add_argument("--engines", default="models/trt")
+    p.add_argument("--config", default=str(DEFAULT_CONFIG))
+    p.add_argument("--out", help="write a markdown summary here")
+    a = p.parse_args(argv)
+
+    cfg = load_config(Path(a.config))
+    adv = AdvisorConfig.from_dict(cfg.get("advisor", {}))
+    gcfg = GroundConfig.from_dict(cfg.get("ground", {}))
+
+    # True depth needs no safety margin: it is the reference.
+    adv_true = dataclasses.replace(adv, distance_margin=1.0)
+
+    def run_decide(depth, acfg):
+        if not gcfg.enabled:
+            return decide(depth, acfg), False
+        keep, found = obstacle_mask(depth, gcfg)
+        return decide(depth, acfg, keep_mask=keep if found else None), found
+    max_m = float(cfg["depth"]["depth_anything_v2"]["max_depth"])
+    imgs, deps = _files(a.images, IMG_EXT), _files(a.depth, DEPTH_EXT)
+    if len(imgs) != len(deps) or not imgs:
+        raise ValueError(f"{len(imgs)} images but {len(deps)} depth files")
+    dh, dw = DAV2_SIZES[a.depth_size]
+    init_cuda()
+    eng = TrtEngine(engine_path(resolve(a.onnx_dir) / onnx_name("dav2", a.depth_size),
+                                resolve(a.engines), a.precision))
+    rows, confusion, ground_found = [], {}, [0, 0]
+    try:
+        for img_p, dep_p in list(zip(imgs, deps))[:: max(1, a.every_n)]:
+            frame = cv2.imread(str(img_p), cv2.IMREAD_COLOR)
+            if frame is None:
+                raise OSError(f"could not read image {img_p}")
+            dav2_input(frame, dh, dw, out=eng.input())
+            eng.launch()
+            eng.sync()
+            pred = eng.output("depth")[0].copy()
+            true = cv2.resize(load_depth(dep_p), (dw, dh), interpolation=cv2.INTER_NEAREST)
+            true = np.minimum(true, max_m)          # beyond the model's range = "far"
+            valid = np.isfinite(true) & (true > 0) & (true < max_m)
+            ar = float(np.mean(np.abs(pred[valid] - true[valid]) / true[valid])) if valid.any() \
+                else np.nan
+            (dp, fp), (dt, ft) = run_decide(pred, adv), run_decide(true, adv_true)
+            ground_found[0] += fp
+            ground_found[1] += ft
+            ok = np.isfinite(dt.sectors) & (dt.sectors > 0)
+            sar = float(np.mean(np.abs(dp.sectors[ok] - dt.sectors[ok]) / dt.sectors[ok])) \
+                if ok.any() else np.nan
+            rows.append((ar, sar, dp.command, dt.command))
+            key = (dt.command, dp.command)
+            confusion[key] = confusion.get(key, 0) + 1
+    finally:
+        eng.close()
+
+    s = summarize(rows)
+    lines = [f"# Advisor check: {a.images.name} ({s['frames']} frames, depth {dh}x{dw}, "
+             f"{a.precision}, safety margin x{adv.distance_margin:g})", "",
+             f"- Depth AbsRel vs true depth (pixels under {max_m:.0f} m): {s['abs_rel']:.3f}",
+             f"- Sector distance AbsRel: {s['sector_abs_rel']:.3f}",
+             f"- Same command as with true depth: {s['agree']:.1%}",
+             f"- Unsafe (true: blocked, predicted: go): {s['unsafe']:.1%}",
+             f"- Over-cautious (true: go, predicted: blocked): {s['over_cautious']:.1%}",
+             f"- Ground plane found: predicted depth {ground_found[0] / s['frames']:.1%}, "
+             f"true depth {ground_found[1] / s['frames']:.1%} (ground removal "
+             f"{'on' if gcfg.enabled else 'off'})", "",
+             "| true command | predicted command | frames |", "|---|---|---|"]
+    lines += [f"| {t} | {pr} | {n} |" for (t, pr), n in sorted(confusion.items())]
+    text = "\n".join(lines)
+    print(text)
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(text + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
