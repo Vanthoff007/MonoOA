@@ -29,7 +29,9 @@ from realtime.ground import GroundConfig, obstacle_mask  # noqa: E402
 from realtime.post import Box, box_distance, yolox_decode, yolox_grids  # noqa: E402
 from realtime.render import compose  # noqa: E402
 from realtime.prep import dav2_input, yolox_input  # noqa: E402
-from realtime.sizes import DAV2_SIZES, YOLOX_SIZE, onnx_name  # noqa: E402
+from realtime.depth_engine import (DEFAULT_DEPTH_MODEL, DEPTH_MODELS, DEPTH_MODEL_HELP,  # noqa: E402
+                                   open_depth_engine)
+from realtime.sizes import depth_scale, pick_depth_size, YOLOX_SIZE, onnx_name  # noqa: E402
 from realtime.stats import format_table, summarize_ms  # noqa: E402
 from realtime.trt_runtime import TrtEngine, gpu_memory_used_mb, init_cuda  # noqa: E402
 from realtime.video_source import VideoSource  # noqa: E402
@@ -40,9 +42,14 @@ WARMUP = 10
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--video", required=True, help="path to a video file")
-    p.add_argument("--depth-size", default="518", choices=list(DAV2_SIZES),
-                   help="518 -> 392x518 input, 392 -> 294x392 input")
+    p.add_argument("--depth-model", default=DEFAULT_DEPTH_MODEL, choices=DEPTH_MODELS, help=DEPTH_MODEL_HELP)
+    p.add_argument("--depth-size", default=None,
+                   help="dav2: 518 -> 392x518, 392 -> 294x392; metric3d: 560 -> 420x560, "
+                        "448 -> 336x448, 616 -> 616x812; vda/vda1: 518 -> 392x518 (default: first)")
     p.add_argument("--precision", default="fp16", choices=["fp16", "fp16all", "fp32"])
+    p.add_argument("--depth-precision", choices=["fp16", "fp16all", "fp32"],
+                   help="depth engine precision if different from --precision (vda streaming "
+                        "builds in fp32 only for now, ISSUE #35)")
     p.add_argument("--frames", type=int, default=0, help="stop after this many frames (0 = all)")
     p.add_argument("--no-pipeline", action="store_true", help="do not overlap CPU and GPU work")
     p.add_argument("--save", help="write an annotated video here")
@@ -146,10 +153,11 @@ def main(argv=None) -> int:
     init_cuda()
     gpu0 = gpu_memory_used_mb()
     det = TrtEngine(engine_path(onnx_dir / onnx_name("yolox"), eng_dir, args.precision))
-    dep = TrtEngine(engine_path(onnx_dir / onnx_name("dav2", args.depth_size), eng_dir,
-                                args.precision))
+    size_key, (dh, dw) = pick_depth_size(args.depth_model, args.depth_size)
+    dep = open_depth_engine(args.depth_model, size_key, onnx_dir, eng_dir,
+                            args.depth_precision or args.precision)
+    d_scale = depth_scale(args.depth_model, dw, float(cfg.get("ground", {}).get("hfov_deg", 90.0)))
     gpu_engines = gpu_memory_used_mb() - gpu0
-    dh, dw = DAV2_SIZES[args.depth_size]
 
     src = VideoSource(args.video, args.frames)
     fw, fh = src.size
@@ -206,7 +214,7 @@ def main(argv=None) -> int:
             times["gpu_yolox"].append(det.sync())
             times["gpu_depth"].append(dep.sync())
             t4 = time.perf_counter()
-            pending = (frame, det.output("raw").copy(), ratio, dep.output("depth")[0].copy())
+            pending = (frame, det.output("raw").copy(), ratio, dep.output("depth")[0] * d_scale)
             if args.no_pipeline:
                 finish(pending)
                 pending = None
@@ -237,11 +245,13 @@ def main(argv=None) -> int:
         raise RuntimeError(f"only {n} frames read; need more than {WARMUP} for a benchmark")
     fps = timed / (t_end - t_start)
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
-    print(f"frames {n} ({fw}x{fh}), depth input {dh}x{dw}, {args.precision}, "
+    print(f"frames {n} ({fw}x{fh}), depth input {dh}x{dw}, {args.depth_precision or args.precision}, "
           f"pipeline {'off' if args.no_pipeline else 'on'}")
     print(f"end-to-end: {fps:.1f} FPS over {timed} frames (first {WARMUP} skipped as warm-up)")
     print(f"GPU memory: engines + buffers {gpu_engines:.0f} MB; whole GPU in use (all processes) "
           f"peak {peak_gpu:.0f} MB")
+    if hasattr(dep, "memory_mb"):
+        print(f"GPU memory for the temporal memory slots: {dep.memory_mb:.0f} MB (in the peak above)")
     print(f"CPU RAM: peak resident {rss:.0f} MB")
     print(format_table(summarize_ms(times, skip=WARMUP)))
     return 0

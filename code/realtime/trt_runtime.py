@@ -46,7 +46,8 @@ def _pinned(shape, dtype) -> tuple[int, np.ndarray]:
 class TrtEngine:
     """One engine with static shapes: copy in, run, copy out, all on its own stream."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, copy_out: tuple[str, ...] | None = None):
+        """copy_out: output names copied back to the host after each launch (default: all)."""
         path = Path(path)
         if not path.is_file():
             raise FileNotFoundError(f"TensorRT engine not found: {path}")
@@ -75,6 +76,10 @@ class TrtEngine:
                 self.inputs[name] = entry
             else:
                 self.outputs[name] = entry
+        missing = set(copy_out or ()) - set(self.outputs)
+        if missing:
+            raise ValueError(f"{path.name}: no output named {sorted(missing)}")
+        self._copy_out = [self.outputs[n] for n in (copy_out or self.outputs)]
 
     def input(self, name: str = "input") -> np.ndarray:
         """Pinned host array to write the next input into."""
@@ -91,7 +96,7 @@ class TrtEngine:
             check(cu.cuMemcpyHtoDAsync(dev, host_ptr, host.nbytes, self.stream))
         if not self.context.execute_async_v3(int(self.stream)):
             raise RuntimeError("TensorRT execute_async_v3 failed")
-        for host_ptr, host, dev in self.outputs.values():
+        for host_ptr, host, dev in self._copy_out:
             check(cu.cuMemcpyDtoHAsync(host_ptr, dev, host.nbytes, self.stream))
         check(cu.cuEventRecord(self.end, self.stream))
 

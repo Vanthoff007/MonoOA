@@ -20,3 +20,4 @@ tensorrt-cu13==11.5.0.63  # builds and runs the engines; full builder is a ~3.8 
 cuda-bindings==13.5.1     # CUDA driver API for GPU buffers and streams (no CUDA PyTorch needed)
 onnx==1.24.0              # ONNX export and checks
 onnxconverter-common==1.16.0  # FP16 copy of the ONNX (TensorRT 11 has no FP16 flag)
+einops==0.8.2             # export only: imported by Video Depth Anything's temporal layers (MIT, 276 kB installed)

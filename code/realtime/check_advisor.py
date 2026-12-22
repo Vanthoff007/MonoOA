@@ -21,11 +21,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from obstacle.config import DEFAULT_CONFIG, load_config, resolve  # noqa: E402
 from realtime.advisor import FORWARD, SLOW, AdvisorConfig, decide  # noqa: E402
-from realtime.build_engines import engine_path  # noqa: E402
 from realtime.ground import GroundConfig, obstacle_mask  # noqa: E402
 from realtime.prep import dav2_input  # noqa: E402
-from realtime.sizes import DAV2_SIZES, onnx_name  # noqa: E402
-from realtime.trt_runtime import TrtEngine, init_cuda  # noqa: E402
+from realtime.depth_engine import (DEFAULT_DEPTH_MODEL, DEPTH_MODELS, DEPTH_MODEL_HELP,  # noqa: E402
+                                   open_depth_engine)
+from realtime.sizes import depth_scale, pick_depth_size  # noqa: E402
+from realtime.trt_runtime import init_cuda  # noqa: E402
 
 IMG_EXT = {".png", ".jpg", ".jpeg"}
 DEPTH_EXT = {".npy", ".pfm"}
@@ -66,17 +67,24 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--images", type=Path, required=True)
     p.add_argument("--depth", type=Path, required=True)
-    p.add_argument("--depth-size", default="518", choices=list(DAV2_SIZES))
+    p.add_argument("--depth-model", default=DEFAULT_DEPTH_MODEL, choices=DEPTH_MODELS, help=DEPTH_MODEL_HELP)
+    p.add_argument("--depth-size", default=None,
+                   help="engine input size key (dav2: 518/392; metric3d: 560/448/616; vda, vda1: 518); "
+                        "default: the first one")
     p.add_argument("--precision", default="fp16", choices=["fp16", "fp16all", "fp32"])
     p.add_argument("--every-n", type=int, default=1, help="use every n-th frame")
     p.add_argument("--onnx-dir", default="models/onnx")
     p.add_argument("--engines", default="models/trt")
     p.add_argument("--config", default=str(DEFAULT_CONFIG))
+    p.add_argument("--margin", type=float, help="override advisor.distance_margin (>= 1)")
     p.add_argument("--out", help="write a markdown summary here")
     a = p.parse_args(argv)
 
     cfg = load_config(Path(a.config))
-    adv = AdvisorConfig.from_dict(cfg.get("advisor", {}))
+    adv_cfg = dict(cfg.get("advisor", {}))
+    if a.margin is not None:
+        adv_cfg["distance_margin"] = a.margin
+    adv = AdvisorConfig.from_dict(adv_cfg)
     gcfg = GroundConfig.from_dict(cfg.get("ground", {}))
 
     # True depth needs no safety margin: it is the reference.
@@ -91,10 +99,11 @@ def main(argv=None) -> int:
     imgs, deps = _files(a.images, IMG_EXT), _files(a.depth, DEPTH_EXT)
     if len(imgs) != len(deps) or not imgs:
         raise ValueError(f"{len(imgs)} images but {len(deps)} depth files")
-    dh, dw = DAV2_SIZES[a.depth_size]
+    size_key, (dh, dw) = pick_depth_size(a.depth_model, a.depth_size)
+    d_scale = depth_scale(a.depth_model, dw, gcfg.hfov_deg)
     init_cuda()
-    eng = TrtEngine(engine_path(resolve(a.onnx_dir) / onnx_name("dav2", a.depth_size),
-                                resolve(a.engines), a.precision))
+    eng = open_depth_engine(a.depth_model, size_key, resolve(a.onnx_dir), resolve(a.engines),
+                            a.precision)
     rows, confusion, ground_found = [], {}, [0, 0]
     try:
         for img_p, dep_p in list(zip(imgs, deps))[:: max(1, a.every_n)]:
@@ -104,7 +113,7 @@ def main(argv=None) -> int:
             dav2_input(frame, dh, dw, out=eng.input())
             eng.launch()
             eng.sync()
-            pred = eng.output("depth")[0].copy()
+            pred = eng.output("depth")[0] * d_scale
             true = cv2.resize(load_depth(dep_p), (dw, dh), interpolation=cv2.INTER_NEAREST)
             true = np.minimum(true, max_m)          # beyond the model's range = "far"
             valid = np.isfinite(true) & (true > 0) & (true < max_m)
@@ -123,7 +132,7 @@ def main(argv=None) -> int:
         eng.close()
 
     s = summarize(rows)
-    lines = [f"# Advisor check: {a.images.name} ({s['frames']} frames, depth {dh}x{dw}, "
+    lines = [f"# Advisor check: {a.images.name} ({a.depth_model}, {s['frames']} frames, depth {dh}x{dw}, "
              f"{a.precision}, safety margin x{adv.distance_margin:g})", "",
              f"- Depth AbsRel vs true depth (pixels under {max_m:.0f} m): {s['abs_rel']:.3f}",
              f"- Sector distance AbsRel: {s['sector_abs_rel']:.3f}",
