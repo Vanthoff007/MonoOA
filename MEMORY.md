@@ -17,6 +17,8 @@
 - 2026-12-21: the person moved the focus to a front-view (forward camera) obstacle-avoidance proof of concept; top-down work is on hold. The person specified it: per-frame command for the drone printed top-left, detections and depth side by side, no flight controller yet; find data + camera parameters, or describe a video for them to record in AirSim (CityEnviron or Neighborhood maps). Built in `run_video.py --advise` + `realtime/advisor.py` + `realtime/ground.py` + `realtime/render.py`. Person chose both TartanAir download and their own AirSim recording (2026-12-21). TartanAir via Hugging Face (theairlabcmu/tartanair) because the AirLab server timed out; data in `data/tartanair/` (git-ignored).
 - 2026-12-22: the person asked to fix existing front-view issues while they record AirSim; safety margin x1.5 chosen by the assistant (held-out split), trade-off table in ISSUE #30 so the person can pick another value.
 - 2026-12-22: the AirSim work happens in a separate project that cannot see this repo, so `docs/airsim_recording.md` must stay self-contained (no repo paths or scripts); the in-repo processing steps for handed-over runs live in README.
+- 2026-12-22: the person said yes to the depth comparison; started with Metric3D v2 ViT-S only (150 MB), as the assistant read the "yes". Its export reads the upstream config with a small loader instead of installing mmcv/mmengine (avoids a new library).
+- AirSim runs were made with Project AirSim (not classic AirSim) and live in `data/airsim/MonoOA/runs/<run>/` (git-ignored); sky depth = 100000. Their notes.txt heights (2 to 3 m) are wrong: real heights 0.4 to 1.5 m (ISSUE #33). Frame rate 11 to 16 fps; demo videos made at 13 fps (guess, display only).
 - Detector: YOLOX-Nano (Apache-2.0). Ultralytics YOLO not used: AGPL-3.0.
 - Segmentation in the prototype: MobileSAM or SAM 2.1 Tiny, box-prompted. Ablation 2026-12-17: masks gave no better distances than the inner box and cost 0.85 to 1.4 s more on CPU, so the assistant recommends boxes on the drone and SAM only for offline labelling. Waiting for the person's decision.
 - Depth: Depth Anything V2 metric ViT-S (outdoor/VKITTI, metres), picked by the person on 2026-12-20 after the fair check. MiDaS kept only as an evaluation baseline. No OpenVINO (person's choice).
@@ -47,4 +49,11 @@
 - 2026-12-17: Picked MiDaS Swin2-Tiny-256 (MiDaS README's embedded pick) over LeViT-224.
 
 ## Corrections from the person
+- 2026-12-22: use uv to manage the project's Python environments (uv is installed). `requirements-lock.txt` holds the exact working versions; keep it in step when packages change.
 - Do not use OpenVINO.
+- 2026-12-22: the person agreed to make `vda1` (Video Depth Anything Small, one frame, FP16) the default depth model; DA V2 stays as `--depth-model dav2`. `make_reference.py` / `check_engines.py` still check only YOLOX and DA V2.
+- 2026-12-22: the person said "Finish 2 and 3": Metric3D at 616 x 812 and Metric Video Depth Anything Small, scored together. Round-2 AirSim (2.6 to 2.7 m) lives in `data/airsim3m/<run>/` and is the main test set; round 1 stays as the low-height set.
+- TensorRT 11.5 work-arounds live in `build_engines.py` (cast fixes) and `onnx_rewrite.py` (pin small-head attention outputs). Verify new engines against a CPU run with `onnx.reference` (no onnxruntime installed) before scoring: a NaN engine scores 100% "same command" because all sectors read as empty.
+- VDA streaming: the person's export writes `_single.onnx` (first frame, outputs 8 memory tensors) and `_stream.onnx` (31 cached frames in). Memory stays on the GPU (`vda_stream.py`). `run_video.py --depth-precision fp32` is needed for `vda` until ISSUE #35 (b) is fixed.
+- einops (MIT, 276 kB) is installed with uv for the VDA export only; easydict is stubbed inside `export_vda.py`.
+- YOLOE test (2026-12-22): tested only; the person then chose to keep YOLOX-Nano. Its environment, weights and test scripts are in `outputs/yoloe/` (git-ignored, about 1.7 GB, safe to delete). YOLOE did better at 416 px wide than at 640. The Ultralytics code ran fine from the assistant's session.
