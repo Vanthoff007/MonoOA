@@ -9,6 +9,7 @@ This is early boilerplate: one image in, objects with distances out.
 
     docs/architecture.md    how each model is built (PDF: docs/architecture.pdf)
     docs/datasets.md        test datasets, sizes, licences
+    docs/rb5_test.md        convert the models with SNPE and test them on the RB5
     code/main.py            run on one image
     code/obstacle/          pipeline stages (detector, segmenter, depth, distance)
     code/configs/           YAML settings
@@ -82,8 +83,15 @@ Needs an NVIDIA GPU and the TensorRT lines in `requirements.txt`.
     # 5. run and benchmark on a video
     .venv/bin/python code/realtime/run_video.py --video <path to video> [--depth-size 392] [--save out.mp4]
 
-The ONNX files use opset 17 and no custom ops so the same files can later be converted for
-the Qualcomm RB5 with SNPE / QNN.
+The ONNX files use opset 17 and no custom ops so the same files can be converted for
+the Qualcomm RB5.
+
+## Qualcomm RB5 (SNPE)
+
+Both models convert with SNPE 2.50 and match the originals on a laptop CPU. They have not run on
+the RB5 yet, so there are no speed numbers for it. `code/realtime/prepare_snpe.py` prepares the
+ONNX files, and `code/realtime/snpe_test.py` makes a test set and compares the board's outputs.
+All steps: `docs/rb5_test.md`. Qualcomm's SDK is closed software and is not included.
 
 ## Forward-view demo (drone commands)
 
