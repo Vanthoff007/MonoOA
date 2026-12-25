@@ -12,3 +12,4 @@ third_party/*
 !third_party/README.md
 models/**/*.onnx
 models/**/*.engine
+models/**/*.dlc
