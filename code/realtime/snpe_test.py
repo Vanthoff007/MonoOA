@@ -26,13 +26,13 @@ from realtime.sizes import VDA_SIZES, YOLOX_SIZE, onnx_name  # noqa: E402
 
 OUTPUT = {"yolox": "raw", "vda1": "depth"}
 CONF, NMS = 0.35, 0.45
+SPEED_FRAMES = {"yolox": 3000, "vda1": 60}  # about a minute each on the RB5's GPU
 RUN_BOARD = """#!/bin/sh
 # Run on the RB5 from this folder: sh run_board.sh. Needs yolox.dlc and vda1.dlc here, and the
 # SDK's aarch64-ubuntu-gcc9.4 programs and libraries in bin/ and lib/ (or installed on the board).
 # No CPU fallback on purpose: a model the GPU cannot run must fail, not quietly run on the CPU.
 set -u
 export PATH="$PWD/bin:$PATH" LD_LIBRARY_PATH="$PWD/lib:${LD_LIBRARY_PATH:-}"
-speed_seconds=${1:-20}
 failed=0
 run() {  # run <results folder> <snpe-net-run options...>
   out=$1; shift
@@ -43,10 +43,10 @@ run() {  # run <results folder> <snpe-net-run options...>
 }
 for model in yolox vda1; do
   for mode in default float16; do
-    set -- --container "$model.dlc" --input_list "$model.txt" --gpu_mode "$mode"
-    run "results/${model}_gpu_${mode}" "$@"
-    run "speed/${model}_gpu_${mode}" "$@" --profiling_level basic \\
-      --duration "$speed_seconds" --keep_num_outputs 1
+    set -- --container "$model.dlc" --gpu_mode "$mode"
+    run "results/${model}_gpu_${mode}" "$@" --input_list "$model.txt"
+    run "speed/${model}_gpu_${mode}" "$@" --input_list "${model}_speed.txt" \\
+      --profiling_level basic --keep_num_outputs 1
   done
 done
 exit $failed
@@ -98,6 +98,8 @@ def make(a) -> int:
             results.append(run.run([name], {"input": x})[0])
             expected[f"{key}_ratio"] = np.array(ratio)
         (out / f"{key}.txt").write_text("\n".join(lines) + "\n")
+        repeated = [lines[i % len(lines)] for i in range(SPEED_FRAMES[key])]
+        (out / f"{key}_speed.txt").write_text("\n".join(repeated) + "\n")
         expected[key] = np.stack(results)
         print(f"{key}: {len(frames)} inputs, expected output {expected[key].shape[1:]}")
     np.savez_compressed(out / "expected.npz", **expected)
