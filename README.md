@@ -106,7 +106,7 @@ depth map with per-sector distances on the right. It is advice only; nothing is 
 The ground (road, grass) is found by fitting a plane to the depth and is not counted as an
 obstacle; it is tinted green in the depth view. Thresholds are under `advisor:` and `ground:` in
 `code/configs/default.yaml`. To score the commands against true depth (TartanAir `.npy` or AirSim
-`.pfm`), run `code/realtime/check_advisor.py --images <frames> --depth <true depth>`. To record a
+`.pfm`, or compressed `.npz`), run `code/realtime/check_advisor.py --images <frames> --depth <true depth>`. To record a
 test video in AirSim, see `docs/airsim_recording.md` (written to be used on its own, outside
 this repo). For a handed-over AirSim run folder (`images/` with `.png` colour and `.pfm` depth):
 
@@ -114,6 +114,13 @@ this repo). For a handed-over AirSim run folder (`images/` with `.png` colour an
 .venv/bin/python code/tools/airsim_run.py <run>          # links colour/ and depth/, writes <run>/run.mp4
 .venv/bin/python code/realtime/run_video.py --video <run>/run.mp4 --advise --save outputs/airsim/run_demo.mp4 --log outputs/airsim/run_commands.csv
 .venv/bin/python code/realtime/check_advisor.py --images <run>/colour --depth <run>/depth --out outputs/airsim/run_check.md
+```
+
+To save disk space, true-depth files can be replaced with lossless `.npz` copies (about 5x to 8x
+smaller for TartanAir and AirSim). Each copy is checked bit for bit before its original is deleted:
+
+```bash
+.venv/bin/python code/tools/compress_depth.py data/airsim3m data/tartanair
 ```
 
 ### Other depth models (being tested)

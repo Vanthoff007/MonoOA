@@ -17,6 +17,7 @@ from common import (DEPTH_VARIANTS, PROJECT_ROOT, SEG_VARIANTS, base_config, var
 from evaluation.metrics import (align_inverse_depth, align_metric_depth, depth_errors,
                                 inverse_to_depth, summarise)
 from obstacle.depth import build_depth
+from obstacle.depth_file import compressed_or_original, load_array
 from obstacle.detector import YoloxDetector
 from obstacle.distance import inner_box_mask, object_distance
 from obstacle.preprocess import load_image
@@ -27,8 +28,9 @@ DIODE_OUTDOOR = PROJECT_ROOT / "data" / "diode" / "val" / "outdoor"
 
 def load_gt(image_path, max_depth: float) -> tuple[np.ndarray, np.ndarray]:
     stem = str(image_path)[: -len(".png")]
-    depth = np.load(stem + "_depth.npy")[..., 0]
-    valid = (np.load(stem + "_depth_mask.npy") > 0) & (depth > 0) & (depth <= max_depth)
+    depth = load_array(compressed_or_original(stem + "_depth.npy"))[..., 0]
+    mask = load_array(compressed_or_original(stem + "_depth_mask.npy"))
+    valid = (mask > 0) & (depth > 0) & (depth <= max_depth)
     return depth, valid
 
 

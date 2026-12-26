@@ -4,11 +4,16 @@ use exactly the same frames.
 
     python code/tools/tartanair_sample.py <extracted env/Easy dir> <out dir> [--every-n 10]
 
-Output: <out>/img/<traj>_<frame>.png, <out>/dep/<traj>_<frame>.npy, <out>/manifest.txt
+Output: <out>/img/<traj>_<frame>.png, <out>/dep/<traj>_<frame>.npy (or .npz), <out>/manifest.txt.
+A compressed .npz depth file gets the hash of its original .npy, so the manifest does not change.
 """
 import argparse
 import hashlib
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from obstacle.depth_file import compressed_or_original, sha256_as_npy  # noqa: E402
 
 
 def sha256(path: Path) -> str:
@@ -30,15 +35,16 @@ def build(src: Path, out: Path, every_n: int) -> int:
             idx = img.name.split("_")[0]
             if int(idx) % every_n:
                 continue
-            dep = traj / "depth_left" / f"{idx}_left_depth.npy"
+            dep = compressed_or_original(traj / "depth_left" / f"{idx}_left_depth.npy")
             if not dep.is_file():
                 raise FileNotFoundError(f"missing depth for {img}")
             name = f"{traj.name}_{idx}"
-            for link, target in ((out / "img" / f"{name}.png", img), (out / "dep" / f"{name}.npy", dep)):
+            for link, target in ((out / "img" / f"{name}.png", img), (out / "dep" / f"{name}{dep.suffix}", dep)):
                 if link.is_symlink() or link.exists():
                     link.unlink()
                 link.symlink_to(target.resolve())
-            lines.append(f"{name} {sha256(img)} {sha256(dep)}")
+            dep_hash = sha256_as_npy(dep) if dep.suffix == ".npz" else sha256(dep)
+            lines.append(f"{name} {sha256(img)} {dep_hash}")
     (out / "manifest.txt").write_text("\n".join(lines) + "\n")
     return len(lines)
 

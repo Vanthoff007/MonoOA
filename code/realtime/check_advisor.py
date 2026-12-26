@@ -1,4 +1,5 @@
-"""Score the forward-view advisor against true depth (TartanAir .npy or AirSim .pfm).
+"""Score the forward-view advisor against true depth (TartanAir .npy, AirSim .pfm,
+or the lossless .npz made by tools/compress_depth.py).
 
 For each frame: run the depth engine, then compare (a) depth AbsRel against the true depth,
 (b) per-sector distances, and (c) the command from predicted depth vs from true depth.
@@ -20,6 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from obstacle.config import DEFAULT_CONFIG, load_config, resolve  # noqa: E402
+from obstacle.depth_file import DEPTH_EXT, load_array  # noqa: E402
 from realtime.advisor import FORWARD, SLOW, AdvisorConfig, decide  # noqa: E402
 from realtime.ground import GroundConfig, obstacle_mask  # noqa: E402
 from realtime.prep import dav2_input  # noqa: E402
@@ -29,18 +31,11 @@ from realtime.sizes import depth_scale, pick_depth_size  # noqa: E402
 from realtime.trt_runtime import init_cuda  # noqa: E402
 
 IMG_EXT = {".png", ".jpg", ".jpeg"}
-DEPTH_EXT = {".npy", ".pfm"}
 GO = {FORWARD, SLOW}
 
 
 def load_depth(path: Path) -> np.ndarray:
-    if path.suffix == ".npy":
-        d = np.load(path, allow_pickle=False)
-    else:
-        d = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-        if d is None:
-            raise OSError(f"could not read depth {path}")
-    d = np.asarray(d, dtype=np.float32)
+    d = np.asarray(load_array(path), dtype=np.float32)
     if d.ndim == 3:
         d = d[..., 0]
     return d

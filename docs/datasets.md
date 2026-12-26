@@ -1,7 +1,8 @@
 # Test datasets
 
 Datasets live in `data/` and are not committed. Checksums of the downloaded archives are in
-each dataset folder (`SHA256SUMS`).
+each dataset folder (`SHA256SUMS`). The archives can be deleted after unpacking, and depth files can be
+compressed without loss with `code/tools/compress_depth.py` (DIODE: 6.0 GB unpacked, about 2.6 GB after).
 
 | Folder | Dataset | Size | Content | Ground truth | Licence |
 |---|---|---|---|---|---|
