@@ -88,8 +88,9 @@ the Qualcomm RB5.
 
 ## Qualcomm RB5 (SNPE)
 
-Both models convert with SNPE 2.50 and match the originals on a laptop CPU. They have not run on
-the RB5 yet, so there are no speed numbers for it. `code/realtime/prepare_snpe.py` prepares the
+Both models run on the RB5's GPU with SNPE 2.50 (2026-12-26). YOLOX-Nano takes about 17 ms per
+frame; the depth model takes about 0.9 s and slows down as the board heats up, so the pair is not real
+time there yet. `code/realtime/prepare_snpe.py` prepares the
 ONNX files, and `code/realtime/snpe_test.py` makes a test set and compares the board's outputs.
 All steps: `docs/rb5_test.md`. Qualcomm's SDK is closed software and is not included.
 

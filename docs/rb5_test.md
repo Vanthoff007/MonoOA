@@ -3,8 +3,8 @@
 Steps to convert YOLOX-Nano and the default depth model (Metric Video Depth Anything Small, one
 frame at a time) and check them on an RB5 (QRB5165, Ubuntu 20.04, 8 GB memory).
 
-Status on 2026-12-25: conversion and the laptop CPU check are done. **Nothing has run on the RB5
-yet**, so the board steps are untested there and there are no RB5 speed or accuracy numbers.
+Status on 2026-12-26: both models run on the RB5's GPU. YOLOX-Nano takes about 17 ms per frame. The
+depth model takes about 0.9 s, which is far too slow for real time. Results are at the end.
 
 ## 1. Set up Qualcomm's SDK (laptop)
 
@@ -32,8 +32,9 @@ Needs the ONNX files from `export_onnx.py` and `export_vda.py` (see README).
 .venv/bin/python code/realtime/snpe_test.py make --frames <folder of PNG frames>
 ```
 
-`prepare_snpe.py` fixes all shapes and removes two operations the RB5's GPU does not support
-(`If` and `Mod`). `snpe_test.py make` writes five input frames, the expected outputs and
+`prepare_snpe.py` fixes all shapes, removes two operations the RB5's GPU does not support
+(`If` and `Mod`) and writes fully connected layers as 1x1 convolutions, which made the depth model
+about four times faster on that GPU. `snpe_test.py make` writes five input frames, the expected outputs and
 `run_board.sh` to `outputs/snpe_test/`.
 
 ## 3. Convert (a new terminal, SDK environment)
@@ -49,7 +50,7 @@ snpe-onnx-to-dlc -i models/snpe/vda_vits_metric_392x518_single.onnx -o models/sn
 
 Copy these into one folder on the board:
 
-- `inputs/`, `yolox.txt`, `vda1.txt` and `run_board.sh` from `outputs/snpe_test/`
+- `inputs/`, all `.txt` files and `run_board.sh` from `outputs/snpe_test/`
 - `yolox.dlc` and `vda1.dlc` from `models/snpe/`
 - in `bin/`: `snpe-net-run` and `snpe-platform-validator` from `$SDK/bin/aarch64-ubuntu-gcc9.4/`
 - in `lib/`, from `$SDK/lib/aarch64-ubuntu-gcc9.4/`: `libSNPE.so`, `libQairtGpu.so`,
@@ -57,10 +58,10 @@ Copy these into one folder on the board:
   `libQnnGpuProfilingReader.so`, `libQnnSystem.so`, `libSnpeDspV66Stub.so`,
   `libPlatformValidatorShared.so` (chosen by name; the board may need fewer or more)
 
-Then, in that folder on the board (the number is seconds per speed run, default 20):
+Then, in that folder on the board (about 6 minutes):
 
 ```bash
-sh run_board.sh 20
+sh run_board.sh
 ```
 
 It runs each model on the GPU in two modes (`default`: 32-bit maths with 16-bit storage;
@@ -76,6 +77,44 @@ Copy `results/` and `speed/` back, then:
 snpe-diagview --input_log <copied speed folder>/vda1_gpu_float16/SNPEDiag_0.log   # SDK terminal
 ```
 
+## RB5 result (2026-12-26)
+
+SNPE 2.50 on the board, "high performance" profile. Speed is SNPE's own time per frame for the
+model only (no camera, resizing, box decoding or drawing), over 3,000 YOLOX and 60 depth frames on
+the GPU, and 100 and 15 on the CPU. Accuracy is against the original ONNX on five AirSim frames.
+
+| Run | Median | Slowest 5% | Load time | Peak process memory | Of which GPU | Accuracy |
+|---|---|---|---|---|---|---|
+| YOLOX-Nano, GPU float16 | 16.8 ms | 17.6 ms | 1.5 s | 131 MiB | 53 MiB | 3 of 4 boxes |
+| YOLOX-Nano, GPU default | 17.7 ms | 18.5 ms | 1.0 s | 112 MiB | 35 MiB | 3 of 4 boxes |
+| YOLOX-Nano, CPU | 445 ms | 488 ms | 0.04 s | 76 MiB | none | 4 of 4 boxes |
+| Depth, GPU float16 | 875 ms | 1,002 ms | 3.3 s | 708 MiB | 499 MiB | AbsRel 0.0062 |
+| Depth, GPU default | 1,112 ms | 1,296 ms | 2.8 s | 419 MiB | 201 MiB | AbsRel 0.0074 |
+| Depth, CPU | 3,033 ms | 3,263 ms | 0.2 s | 801 MiB | none | AbsRel 0.00075 |
+
+An earlier, very short CPU run gave 266 ms and 1,703 ms, so CPU times vary a lot with conditions.
+
+| Run | Length | GPU busy | GPU clock | GPU temperature | CPU load, 8 cores | Hottest sensor |
+|---|---|---|---|---|---|---|
+| YOLOX-Nano, GPU float16 | 110 s | 34% | 525 MHz | 77 to 83 °C | 12% | 97 °C |
+| YOLOX-Nano, GPU default | 114 s | 35% | 525 MHz | 72 to 80 °C | 12% | 95 °C |
+| YOLOX-Nano, CPU | 44 s | 0% | idle | 81 to 87 °C | 74% | 96 °C |
+| Depth, GPU float16 | 58 s | 97% | 525 MHz | 70 to 95 °C | 5% | 95 °C |
+| Depth, GPU default | 71 s | 97% | 525 falling to 400 MHz | 76 to 98 °C | 5% | 98 °C |
+| Depth, CPU | 45 s | 0% | idle | 78 to 87 °C | 60% | 97 °C |
+| Both, GPU float16 | 100 s | 98% | 525 falling to 305 MHz | 79 to 97 °C | 8% | 98 °C |
+
+Both models at once (two processes, float16): depth slowed from 0.87 s to 1.84 s per frame as the GPU
+heated up and lowered its clock. While depth was running, YOLOX-Nano took 1.34 s per frame instead of
+17 ms, because it waits for the depth model to finish. Together they used 839 MiB.
+
+Converting the fully connected layers to 1x1 convolutions took depth from 3.7 s to about 0.9 s per
+frame, and fixed the `default` mode, which had returned one constant value. Over half of the time left
+is attention (matrix products of two computed inputs).
+
+Not measured: power (the board's battery sensors return nothing) and the DSP (needs 8-bit
+models). Runs followed each other, so they did not start from a cool board.
+
 ## Laptop CPU result (2026-12-25)
 
 Converted models against the original ONNX, five AirSim frames from one flight:
@@ -85,5 +124,5 @@ Converted models against the original ONNX, five AirSim frames from one flight:
 | YOLOX-Nano | 4.0 MB | 4 of 4 boxes match | 74 MiB |
 | Depth | 116.0 MB | AbsRel 0.00075 mean, 0.00089 worst | 916 MiB |
 
-The memory figures are the SDK's own estimates, not measurements. Laptop results say nothing
-about RB5 speed.
+The memory figures are the SDK's own estimates, not measurements. These are from before the 1x1
+convolution change; the RB5's CPU gives the same depth accuracy after it.
