@@ -3,7 +3,8 @@
 From the project root, after export_onnx.py and export_vda.py:
     .venv/bin/python code/realtime/prepare_snpe.py
 Writes models/snpe/<name>.onnx for YOLOX-Nano and the depth model: only the outputs the drone
-uses, every tensor shape fixed, and no operation outside GPU_OPS. Stops with an error if an
+uses, every tensor shape fixed, fully connected layers written as 1x1 convolutions (much faster
+on the RB5's GPU), and no operation outside GPU_OPS. Stops with an error if an
 unsupported operation is left. --check also runs both versions of each model on the CPU (slow
 pure-Python evaluator) and reports the largest difference.
 """
@@ -19,6 +20,7 @@ import onnx
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from obstacle.config import resolve  # noqa: E402
 from realtime.fold_graph import fold_static_graph, keep_outputs, non_static_tensors  # noqa: E402
+from realtime.matmul_conv import matmul_to_conv  # noqa: E402
 from realtime.sizes import onnx_name  # noqa: E402
 
 # ONNX operations used by our models that Qualcomm's "Supported Operations" table maps to a GPU
@@ -31,8 +33,8 @@ MODELS = {"yolox": ("", ["raw"]), "vda1": ("518", ["depth"]), "dav2": ("518", ["
 
 
 def prepare(model: onnx.ModelProto, outputs: list[str]) -> onnx.ModelProto:
-    """Fold the graph, keep the wanted outputs, and check that nothing unsupported is left."""
-    out = fold_static_graph(keep_outputs(model, outputs))
+    """Fold the graph, use 1x1 convolutions for fixed weights, check nothing unsupported is left."""
+    out = matmul_to_conv(fold_static_graph(keep_outputs(model, outputs)))
     onnx.checker.check_model(out)
     bad = sorted({n.op_type for n in out.graph.node} - GPU_OPS)
     if bad:
