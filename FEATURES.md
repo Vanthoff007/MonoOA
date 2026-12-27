@@ -35,6 +35,8 @@
 - Was the main goal (2026-12-20): run the whole pipeline (YOLOX-Nano + Depth Anything V2 Small metric + distance per object from the inner 60% of the box, no SAM) at 25 to 30 FPS on the development laptop's NVIDIA RTX A500, using TensorRT FP16 engines built from static-shape ONNX exports. Input: 640 x 480 video. Size, memory and speed numbers will be added once measured (ISSUE #19). Needs new libraries (TensorRT, onnx); install plan pending approval.
 - Fixing the metric scale of DA V2 ViT-S for near objects (ISSUE #5).
 
+- Best-accuracy study on a laptop GPU (2026-12-27), in `docs/best_accuracy.md`: RF-DETR Large 896 + `vda1` finds far more people (AP50 90.4 against 68.8). Cost: 51 ms per frame against 6 ms, 268 MB of GPU memory against 102 MB. Not in the code yet (ISSUE 55).
+
 ## Planned
 - RB5: camera capture, live barometer and pitch input (needed, as the camera is assumed fixed to the drone), flight controller link (ISSUE 53). Longer runs with the drone's real cooling.
 - Offline SAM labelling of tree/building masks.
@@ -49,3 +51,4 @@
 - Full SAM ViT-H/ViT-B: 375 MB to 2.4 GB; MobileSAM / SAM 2.1 Tiny are enough.
 - MiDaS OpenVINO models: the person does not want OpenVINO.
 - MiDaS v2.1 Small: loads code from the internet through torch.hub.
+- Depth Anything 3 Metric Large: 334 M parameters, 5 FPS and 1.1 GB of GPU memory on the laptop, commands no clearly better than `vda1` (2026-12-27).

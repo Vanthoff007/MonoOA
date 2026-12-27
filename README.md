@@ -10,6 +10,7 @@ This is early boilerplate: one image in, objects with distances out.
     docs/architecture.md    how each model is built (PDF: docs/architecture.pdf)
     docs/datasets.md        test datasets, sizes, licences
     docs/rb5_test.md        convert the models with SNPE and test them on the RB5
+    docs/best_accuracy.md   what a laptop GPU can reach with stronger models
     code/main.py            run on one image
     code/obstacle/          pipeline stages (detector, segmenter, depth, distance)
     code/configs/           YAML settings

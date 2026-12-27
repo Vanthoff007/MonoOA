@@ -71,3 +71,7 @@
 - 2026-12-26: the project's test folder was deleted from the RB5 as the person asked. Everything needed to set it up again is on the laptop in `outputs/rb5_ablation/` (git-ignored: `kit_full/`, `dlc/`, `board_logs/`); steps in `docs/rb5_test.md` section 6.
 - 2026-12-27: the person said to assume the camera is fixed to the drone (no gimbal). So every frame needs pitch from the flight controller as well as barometer height; `pitch_down_deg` = body pitch down + mounting angle (ISSUE 52).
 - Guess (2026-12-26): test height 2.7 m for all AirSim frames; camera assumed level.
+- 2026-12-27: the person stopped RB5 testing; all work now runs on the laptop. They want a best-accuracy result to show what a good GPU gives (`docs/best_accuracy.md`).
+- 2026-12-27: that study ran in a separate environment in `outputs/rfdetr/` (git-ignored: GPU PyTorch, `rfdetr`, scripts, engines). The project's own `.venv` is unchanged.
+- Guess (2026-12-27): Depth Anything 3's short distances are a trait of the model, not our mistake.
+- The article draft is written in first person singular ("I"), as requested on 2026-12-27. Keep it that way.
