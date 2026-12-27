@@ -1,10 +1,104 @@
-# Model architectures
+# Architecture
 
-This page describes the networks used in this project, as configured here. Shapes and
-settings are read from the upstream code in `third_party/` (commits in `third_party/README.md`).
-Parameter counts were computed by summing the floating-point tensors in each weight file
-(BatchNorm running statistics and fixed index tables are left out). Speed has **not** been
-measured yet on any device, so no latency numbers appear here.
+This page explains the pipeline and the networks in it. Shapes, settings and parameter counts are read from the code,
+the weight files and the exported ONNX models. Speeds are not repeated here: see `rb5_ablation.md` (board) and
+`best_accuracy.md` (laptop GPU).
+
+## The pipeline
+
+```mermaid
+flowchart TB
+    F["Frame"] --> PD["Resize for the detector"] --> DET["Detector"]
+    F --> PZ["Resize for the depth model"] --> DEP["Depth model"]
+    DEP --> Q{"Does the model<br/>give metres?"}
+    Q -->|"no: MiDaS (default)"| H["Fit the ground,<br/>scale with the flight height"]
+    Q -->|"yes: Video Depth Anything"| G["Fit the ground plane"]
+    T["Height, pitch"] --> H
+    H --> D["Depth in metres<br/>+ ground mask"]
+    G --> D
+    DET --> B["Boxes after<br/>score filter and NMS"]
+    B --> O["Distance per object"]
+    D --> O
+    D --> A["Advisor: 3 x 3 grid"]
+    B -->|"people"| A
+    A --> C["Hold filter"] --> CMD["Command"]
+```
+
+| Step | What it does | Laptop code | RB5 code |
+|---|---|---|---|
+| Detector and depth model | run at the same time, each on its own GPU stream (laptop) or chip part (RB5) | `run_video.py`, `trt_runtime.py` | `main.cpp` |
+| Metres from height | MiDaS gives inverse depth with unknown scale and shift. The true inverse depth of flat ground is known from the flight height and the image row, so a straight line is fitted between the two (RANSAC, then least squares) | `height_scale.py` | `pipeline.hpp` |
+| Ground removal | pixels less than 0.5 m above the ground are not obstacles. With a metric model a plane is fitted to the depth instead | `height_scale.py`, `ground.py` | `pipeline.hpp` (height method only) |
+| Distance per object | a low percentile (10th) of the depth in the inner part of the box | `obstacle/distance.py` | `pipeline.hpp` |
+| Advisor | the 5th percentile of the depth in each of 3 x 3 sectors. The centre is the flight path: closer than 20 m gives SLOW; closer than 10 m gives a clear side or UP, else STOP. A person in the path counts as blocking closer than 15 m. All limits are multiplied by a safety margin of 1.5 | `advisor.py` | `pipeline.hpp` |
+| Hold filter | a new command must repeat for 3 frames; STOP acts at once | `advisor.py` | `pipeline.hpp` |
+
+Files without a folder are in `code/realtime/` (laptop) and `code/rb5/` (board). All limits are in
+`code/configs/default.yaml`. When no height is given or the ground fit fails in the default mode, there is no depth and
+the command is STOP. Camera capture, live height and pitch, and the flight controller link are not built yet.
+
+## From weights to the device
+
+```mermaid
+flowchart LR
+    W["Published weights"] --> X["ONNX<br/>fixed shapes, opset 17"]
+    X --> FP["16-bit copy"] --> TRT["TensorRT engine<br/>laptop GPU"]
+    X --> SN["prepare_snpe.py"] --> D1["SNPE model, 16-bit<br/>RB5 GPU: depth"]
+    X --> DS["prepare_dsp.py"] --> D2["SNPE model, 8-bit<br/>RB5 DSP: detector"]
+```
+
+Engines and SNPE models are built on your own machine and are not in the repository. MiDaS v2.1 Small is already
+published as ONNX.
+
+## Models in use
+
+| Role | Model | Input | Params | Weight file | Licence |
+|---|---|---|---|---|---|
+| Detector, edge mode (default) | YOLOX-Tiny | 416 x 416 | 5.06 M | 40.8 MB | Apache-2.0 |
+| Depth, edge mode (default) | MiDaS v2.1 Small | 256 x 256 | 16.6 M | 66.8 MB | MIT |
+| Detector, GPU mode | RF-DETR Large | 896 x 896 | 30.8 M | 136 MB | Apache-2.0 |
+| Depth, GPU mode | Video Depth Anything Small, metric | 392 x 518 | 29.1 M | 116 MB | Apache-2.0 |
+
+### YOLOX-Tiny
+
+The same network as YOLOX-Nano, described in section 1 below, with two differences: it is wider (width multiplier 0.375
+instead of 0.25, so the backbone stages have 48, 96, 192 and 384 channels) and it uses normal convolutions instead of
+depthwise ones. Same 416 x 416 input, 3549 predictions and 80 COCO classes. Parameters: backbone 2.37 M, neck 1.60 M,
+head 1.09 M.
+
+It was chosen because it is made of plain convolutions, which the RB5's DSP runs well in 8-bit.
+
+### MiDaS v2.1 Small
+
+Paper: Ranftl et al., *Towards Robust Monocular Depth Estimation*, arXiv:1907.01341.
+
+A fully convolutional encoder and decoder. The encoder is a light mobile network (EfficientNet-Lite3); four feature maps
+are merged from coarse to fine by fusion blocks, and a small head writes one 256 x 256 map. The exported graph has 97
+convolutions and no attention layers, which keeps it fast on the RB5's GPU. The output is relative inverse depth: bigger
+means closer, without a unit. The height step above turns it into metres.
+
+### RF-DETR Large
+
+Paper: *RF-DETR: Neural Architecture Search for Real-Time Detection Transformers*, arXiv:2511.09554.
+Code: github.com/roboflow/rf-detr.
+
+A detection transformer. A vision transformer (width 384, patches of 16 x 16 pixels, so 56 x 56 patches at 896 x 896)
+reads the picture. A decoder with 4 layers of width 256 turns 300 queries into 300 boxes with class scores. It needs no
+NMS by design. Its class numbers are COCO's original ones and are mapped to the 80 names in `post.py`.
+
+### Video Depth Anything Small, metric
+
+Paper: *Video Depth Anything: Consistent Depth Estimation for Super-Long Videos*, arXiv:2501.12375.
+
+Depth Anything V2's design (section 5 below) with the small ViT-S encoder (width 384), plus temporal attention layers in
+the decoder. Parameters: encoder 22.06 M, decoder 2.73 M, temporal layers 4.30 M. The project runs it on one frame at a
+time (`vda1`), so nothing is remembered between frames. The output is in metres. It reads too far on the simulated
+flights, which the safety margin covers (`best_accuracy.md`).
+
+## Earlier models
+
+These are used by the single-image tool (`code/main.py`) or were tested first. The video pipeline does not use them by
+default.
 
 | Role | Model | Input (this project) | Params | Weight file | Licence |
 |---|---|---|---|---|---|
@@ -12,22 +106,10 @@ measured yet on any device, so no latency numbers appear here.
 | Segmentation | MobileSAM (TinyViT-5M encoder) | 1024 (long side) + box prompt | 10.13 M (9.81 M used, see note) | 40.7 MB | Apache-2.0 |
 | Segmentation, offline only | SAM 2.1 Hiera-Tiny | 1024 | 38.96 M | 156 MB | Apache-2.0 |
 | Relative depth | MiDaS v3.1 DPT Swin2-Tiny-256 | 256 x 256 | 43.01 M (42.24 M used, see note) | 172 MB | MIT |
-| Metric depth (default) | Depth Anything V2 metric, ViT-B, outdoor (VKITTI 2) | short side 518 | 97.47 M | 390 MB | unclear, see ISSUE.md #2 |
+| Metric depth | Depth Anything V2 metric, ViT-B, outdoor (VKITTI 2) | short side 518 | 97.47 M | 390 MB | CC BY-NC 4.0 (non-commercial) |
 
-Note: the MobileSAM and MiDaS files still hold an ImageNet classification head from their
+Note: the MobileSAM and MiDaS v3.1 files still hold an ImageNet classification head from their
 backbones (0.32 M and 0.77 M params). It is loaded but never used.
-
-How they fit together:
-
-```mermaid
-flowchart LR
-    IMG["Camera image (BGR)"] --> DET["YOLOX-Nano<br/>boxes + COCO class"]
-    DET -->|"boxes as prompts"| SEG["MobileSAM<br/>one mask per box"]
-    IMG --> SEG
-    IMG --> DEP["Depth Anything V2 metric (metres)<br/>or MiDaS (relative)"]
-    SEG --> DIST["Distance per object<br/>10th percentile of depth in mask"]
-    DEP --> DIST
-```
 
 ---
 
@@ -84,7 +166,7 @@ head 0.11 M.
 
 ---
 
-## 2. Segment Anything: MobileSAM (used in the pipeline)
+## 2. Segment Anything: MobileSAM (single-image tool)
 
 Papers: Kirillov et al., *Segment Anything*, arXiv:2304.02643;
 Zhang et al., *Faster Segment Anything: Towards Lightweight SAM for Mobile Applications*
@@ -192,7 +274,7 @@ reassemble convs 3.32 M, fusion blocks 9.70 M, head 0.33 M.
 
 ---
 
-## 5. Depth Anything V2, metric, ViT-B, outdoor (metric depth, default)
+## 5. Depth Anything V2, metric, ViT-B, outdoor (metric depth)
 
 Papers: Yang et al., *Depth Anything V2*, arXiv:2406.09414;
 Oquab et al., *DINOv2*, arXiv:2304.07193.
@@ -239,18 +321,5 @@ flowchart TB
 ```
 
 Parameters by part: DINOv2 ViT-B encoder 86.58 M, DPT head 10.89 M. The upstream README
-lists the same total (97.5 M). The Small (ViT-S) metric version is listed at 24.8 M params.
-It is a likely fit for the drone, but it has not been downloaded or tested here.
-
----
-
-## What this means for the RB5
-
-These points come from the numbers above. None of this has been measured on the device yet.
-
-- YOLOX-Nano is tiny (0.91 M params). The depth model dominates model size.
-- Depth Anything V2 ViT-B is about 100x the detector's parameters. MiDaS Swin2-Tiny and
-  Depth Anything V2 Small are much smaller, but MiDaS gives no metres.
-
-- MobileSAM's encoder runs once per image at 1024 x 1024, which is a large input for an edge
-  device. Boxes alone (`--no-segment`) skip it.
+lists the same total (97.5 M). The Small (ViT-S) metric version is listed at 24.8 M params. It was tested later
+(`depth_comparison.md`, `rb5_ablation.md`).
