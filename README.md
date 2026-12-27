@@ -94,6 +94,21 @@ is far too slow for the RB5: `--depth-model vda1 --detector yolox`. Numbers: `do
 The ONNX files use opset 17 and no custom ops so the same files can be converted for
 the Qualcomm RB5.
 
+### GPU mode (more accurate, needs a good GPU)
+
+`--mode gpu` runs RF-DETR Large (896 x 896) + Video Depth Anything Small instead. It finds far more people
+(AP50 90.4 against 68.8) and needs no flight height, but is about 9 times slower: 19 FPS against 171 FPS on an
+NVIDIA RTX A500 laptop GPU, with 268 MB of GPU memory against 102 MB. The default stays `--mode edge`; this mode
+is not meant for the RB5. Numbers: `docs/best_accuracy.md`.
+
+    # RF-DETR is exported once, in its own environment; running it needs no new library
+    uv venv outputs/rfdetr_env
+    uv pip install -p outputs/rfdetr_env "rfdetr[onnx]==1.14.1"
+    outputs/rfdetr_env/bin/python code/realtime/export_rfdetr.py
+    .venv/bin/python code/realtime/export_vda.py
+    .venv/bin/python code/realtime/build_engines.py --names rfdetr_large_896.onnx
+    .venv/bin/python code/realtime/run_video.py --video <path to video> --mode gpu [--advise] [--save out.mp4]
+
 ## Qualcomm RB5 (SNPE)
 
 `code/rb5/` is the whole pipeline in C++: MiDaS Small on the GPU (16-bit), YOLOX-Tiny on the DSP (8-bit), then

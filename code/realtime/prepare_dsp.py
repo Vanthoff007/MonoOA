@@ -22,7 +22,9 @@ from onnx import helper, numpy_helper
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from obstacle.config import resolve  # noqa: E402
 from realtime.fold_graph import keep_outputs, tensor_shapes  # noqa: E402
-from realtime.sizes import DETECTORS, YOLOX_SIZE, onnx_name  # noqa: E402
+from realtime.sizes import DETECTORS, RFDETR_DETECTORS, YOLOX_SIZE, onnx_name  # noqa: E402
+
+DSP_DETECTORS = tuple(d for d in DETECTORS if d not in RFDETR_DETECTORS)
 
 CLIP = 8.0              # values below -CLIP before a SiLU are clipped
 MAX_RATIO = 8.0         # a channel is scaled up by at most this much relative to the largest
@@ -156,7 +158,7 @@ def load_inputs(frames: Path) -> list:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--frames", type=Path, required=True, help="text file with one image path per line")
-    p.add_argument("--model", default=DETECTORS[0], choices=DETECTORS)
+    p.add_argument("--model", default=DSP_DETECTORS[0], choices=DSP_DETECTORS)
     p.add_argument("--onnx-dir", default="models/snpe", help="where prepare_snpe.py wrote its models")
     p.add_argument("--out", default="models/snpe")
     a = p.parse_args(argv)

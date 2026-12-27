@@ -75,3 +75,4 @@
 - 2026-12-27: that study ran in a separate environment in `outputs/rfdetr/` (git-ignored: GPU PyTorch, `rfdetr`, scripts, engines). The project's own `.venv` is unchanged.
 - Guess (2026-12-27): Depth Anything 3's short distances are a trait of the model, not our mistake.
 - The article draft is written in first person singular ("I"), as requested on 2026-12-27. Keep it that way.
+- 2026-12-27: optional GPU mode added at the person's request (`--mode gpu`); an explicit `--detector` or `--depth-model` overrides the mode. RF-DETR class numbers are COCO's original ones (1 = person, up to 90), mapped to the 80 names in `post.py`.

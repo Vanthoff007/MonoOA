@@ -2,9 +2,9 @@
 import cv2
 import numpy as np
 
-# ImageNet statistics used by Depth Anything V2 (RGB order).
-_DAV2_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-_DAV2_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+# ImageNet statistics used by Depth Anything V2 and RF-DETR (RGB order).
+_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
 def check_frame(frame_bgr: np.ndarray) -> None:
@@ -40,6 +40,15 @@ def yolox_input(frame_bgr: np.ndarray, size: int, pad_value: int = 114,
     return blob, ratio
 
 
+def _normalise_into(x: np.ndarray, resized_bgr: np.ndarray) -> None:
+    """BGR 0..255 image into a 1x3xHxW buffer: RGB planes, ImageNet mean and std."""
+    b, g, r = cv2.split(resized_bgr)
+    for c, plane in enumerate((r, g, b)):
+        scale = float(1.0 / (255.0 * _STD[c]))
+        cv2.addWeighted(plane, scale, plane, 0.0, float(-_MEAN[c] / _STD[c]),
+                        dst=x[0, c], dtype=cv2.CV_32F)
+
+
 def midas_input(frame_bgr: np.ndarray, height: int, width: int, out: np.ndarray = None) -> np.ndarray:
     """Squash to height x width, BGR->RGB, 0..1 (this MiDaS export normalises inside the model)."""
     check_frame(frame_bgr)
@@ -62,9 +71,13 @@ def dav2_input(frame_bgr: np.ndarray, height: int, width: int, out: np.ndarray =
     if height % 14 or width % 14:
         raise ValueError(f"Depth Anything V2 needs sizes that are multiples of 14, got {height}x{width}")
     x = _out(out, (1, 3, height, width))
-    b, g, r = cv2.split(cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_CUBIC))
-    for c, plane in enumerate((r, g, b)):
-        scale = float(1.0 / (255.0 * _DAV2_STD[c]))
-        cv2.addWeighted(plane, scale, plane, 0.0, float(-_DAV2_MEAN[c] / _DAV2_STD[c]),
-                        dst=x[0, c], dtype=cv2.CV_32F)
+    _normalise_into(x, cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_CUBIC))
+    return x
+
+
+def rfdetr_input(frame_bgr: np.ndarray, size: int, out: np.ndarray = None) -> np.ndarray:
+    """Squash to size x size (no padding), BGR->RGB, ImageNet-normalise, as RF-DETR expects."""
+    check_frame(frame_bgr)
+    x = _out(out, (1, 3, size, size))
+    _normalise_into(x, cv2.resize(frame_bgr, (size, size), interpolation=cv2.INTER_LINEAR))
     return x

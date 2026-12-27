@@ -1,7 +1,9 @@
 """Model names and input sizes shared by the export, engine build and pipeline scripts."""
 
 YOLOX_SIZE = 416                      # YOLOX-Nano and YOLOX-Tiny test size
-DETECTORS = ["yolox_tiny", "yolox"]   # default first; "yolox" is YOLOX-Nano
+DETECTORS = ["yolox_tiny", "yolox", "rfdetr_large"]   # default first; "yolox" is YOLOX-Nano
+RFDETR_DETECTORS = ("rfdetr_large",)  # for a good GPU only, see modes.py
+RFDETR_SIZE = 896                     # best of the sizes tried (docs/best_accuracy.md)
 # MiDaS v2.1 Small: relative depth only, metres come from the flight height (height_scale.py).
 MIDAS_SIZES = {"256": (256, 256)}
 # Depth Anything V2 static sizes (height, width): multiples of 14 close to 4:3 (frames are 640 x 480).
@@ -23,6 +25,8 @@ def onnx_name(model: str, size_key: str = "") -> str:
         return f"yolox_nano_{YOLOX_SIZE}.onnx"
     if model == "yolox_tiny":
         return f"yolox_tiny_{YOLOX_SIZE}.onnx"
+    if model == "rfdetr_large":
+        return f"rfdetr_large_{RFDETR_SIZE}.onnx"
     if model == "midas":
         return "midas_v21_small_256.onnx"
     if model == "metric3d":
@@ -35,6 +39,10 @@ def onnx_name(model: str, size_key: str = "") -> str:
         return f"vda_vits_metric_{h}x{w}_{'single' if model == 'vda1' else 'stream'}.onnx"
     h, w = DAV2_SIZES[size_key]
     return f"dav2_vits_metric_{h}x{w}.onnx"
+
+
+def detector_size(name: str) -> int:
+    return RFDETR_SIZE if name in RFDETR_DETECTORS else YOLOX_SIZE
 
 
 def depth_sizes(model: str) -> dict:

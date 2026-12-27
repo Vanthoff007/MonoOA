@@ -178,7 +178,7 @@ def main(argv=None) -> int:
     for name in names:
         src = onnx_dir / name
         if not src.is_file():
-            hint = "export_vda.py" if name.startswith("vda") else "export_onnx.py"
+            hint = {"vda": "export_vda.py", "rfd": "export_rfdetr.py"}.get(name[:3], "export_onnx.py")
             raise FileNotFoundError(f"ONNX file not found: {src} (run {hint} first)")
         graph = rewritten_fp32_onnx(src, out_dir / f"{src.stem}_fp32.onnx") if args.fp32 else src
         if not args.fp32:

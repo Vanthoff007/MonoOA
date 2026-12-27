@@ -35,7 +35,8 @@
 - Was the main goal (2026-12-20): run the whole pipeline (YOLOX-Nano + Depth Anything V2 Small metric + distance per object from the inner 60% of the box, no SAM) at 25 to 30 FPS on the development laptop's NVIDIA RTX A500, using TensorRT FP16 engines built from static-shape ONNX exports. Input: 640 x 480 video. Size, memory and speed numbers will be added once measured (ISSUE #19). Needs new libraries (TensorRT, onnx); install plan pending approval.
 - Fixing the metric scale of DA V2 ViT-S for near objects (ISSUE #5).
 
-- Best-accuracy study on a laptop GPU (2026-12-27), in `docs/best_accuracy.md`: RF-DETR Large 896 + `vda1` finds far more people (AP50 90.4 against 68.8). Cost: 51 ms per frame against 6 ms, 268 MB of GPU memory against 102 MB. Not in the code yet (ISSUE 55).
+- Best-accuracy study on a laptop GPU (2026-12-27), in `docs/best_accuracy.md`: RF-DETR Large 896 + `vda1` finds far more people (AP50 90.4 against 68.8). Cost: 51 ms per frame against 6 ms, 268 MB of GPU memory against 102 MB. Now available as the optional GPU mode (below).
+- Optional GPU mode (2026-12-27): `run_video.py --mode gpu` runs RF-DETR Large 896 + `vda1` (`modes.py`, `detector_engine.py`, `export_rfdetr.py`). Measured on one AirSim video (255 frames, RTX A500 laptop GPU): 19.0 FPS, 268 MB GPU memory, 900 MB RAM. The default (`--mode edge`) is unchanged: 171 FPS, 102 MB, 829 MB RAM on the same video, with an identical command log before and after the change. Engine files: 76.7 MB for RF-DETR against 22.0 MB for YOLOX-Tiny. No new library to run it; the one-time export needs `rfdetr` (Apache-2.0) in a separate environment.
 
 ## Planned
 - RB5: camera capture, live barometer and pitch input (needed, as the camera is assumed fixed to the drone), flight controller link (ISSUE 53). Longer runs with the drone's real cooling.

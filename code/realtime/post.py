@@ -6,6 +6,11 @@ import cv2
 import numpy as np
 
 YOLOX_STRIDES = (8, 16, 32)
+# RF-DETR scores COCO's original category numbers (1 = person ... 90 = toothbrush). COCO never used
+# these numbers; the other 80 are our classes in the same order.
+_COCO_UNUSED = {0, 12, 26, 29, 30, 45, 66, 68, 69, 71, 83}
+_USED = [i for i in range(91) if i not in _COCO_UNUSED]
+RFDETR_CLASS_IDS = tuple(_USED.index(i) if i in _USED else -1 for i in range(91))
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,28 @@ def yolox_decode(raw: np.ndarray, grids: np.ndarray, strides: np.ndarray, ratio:
     idx = np.asarray(idx, dtype=int).reshape(-1)
     idx = idx[np.argsort(-score[idx])]
     return [Box(tuple(float(v) for v in xyxy[i]), float(score[i]), int(cls_id[i])) for i in idx]
+
+
+def rfdetr_decode(dets: np.ndarray, logits: np.ndarray, frame_hw: tuple[int, int], conf: float,
+                  keep_ids: Optional[set[int]] = None) -> list[Box]:
+    """Turn RF-DETR output into boxes: dets N x 4 (centre x, y, width, height as fractions of the
+    frame), logits N x 91 (before the sigmoid). One box per object by design, so no NMS.
+    """
+    if dets.ndim != 2 or dets.shape[1] != 4 or logits.shape != (dets.shape[0], len(RFDETR_CLASS_IDS)):
+        raise ValueError(f"unexpected RF-DETR output shapes {dets.shape} and {logits.shape}")
+    scores = logits[:, _USED].astype(np.float32)
+    cls_id = scores.argmax(1)
+    score = 1.0 / (1.0 + np.exp(-scores[np.arange(len(scores)), cls_id]))
+    sel = (score >= conf) & np.isfinite(dets).all(1)
+    if keep_ids:
+        sel &= np.isin(cls_id, list(keep_ids))
+    centre, half = dets[sel, :2], dets[sel, 2:] / 2
+    h, w = frame_hw
+    xyxy = np.concatenate((centre - half, centre + half), axis=1).clip(0, 1) * np.float32([w, h, w, h])
+    score, cls_id = score[sel], cls_id[sel]
+    return [Box(tuple(float(v) for v in xyxy[i]), float(score[i]), int(cls_id[i]))
+            for i in np.argsort(-score)
+            if xyxy[i, 2] > xyxy[i, 0] and xyxy[i, 3] > xyxy[i, 1]]
 
 
 def box_distance(depth: np.ndarray, box_xyxy, frame_hw: tuple[int, int], shrink: float,

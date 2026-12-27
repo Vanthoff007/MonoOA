@@ -18,7 +18,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from realtime.depth_engine import DEFAULT_DEPTH_MODEL, DEPTH_MODELS, RELATIVE_MODELS  # noqa: E402
+from realtime.depth_engine import DEPTH_MODELS, RELATIVE_MODELS  # noqa: E402
+from realtime.modes import DEFAULT_MODE, MODE_HELP, MODES, apply_mode  # noqa: E402
 from realtime.sizes import DETECTORS  # noqa: E402
 
 RUNNER = Path(__file__).resolve().parent / "run_video.py"
@@ -83,8 +84,9 @@ def main(argv=None) -> int:
     p.add_argument("--video", type=Path, required=True)
     p.add_argument("--repeats", type=int, default=5)
     p.add_argument("--frames", type=int, default=0, help="0 = whole video")
-    p.add_argument("--depth-model", default=DEFAULT_DEPTH_MODEL, choices=DEPTH_MODELS)
-    p.add_argument("--detector", default=DETECTORS[0], choices=DETECTORS)
+    p.add_argument("--mode", default=DEFAULT_MODE, choices=list(MODES), help=MODE_HELP)
+    p.add_argument("--depth-model", choices=DEPTH_MODELS)
+    p.add_argument("--detector", choices=DETECTORS)
     p.add_argument("--depth-size", default=None, help="default: the first size of the depth model")
     p.add_argument("--height", type=float, help="flight height in metres (needed by midas)")
     p.add_argument("--precision", default="fp16", choices=["fp16", "fp16all", "fp32"])
@@ -94,6 +96,7 @@ def main(argv=None) -> int:
     p.add_argument("--config", default="code/configs/default.yaml")
     p.add_argument("--out", type=Path, help="write a markdown report here")
     a = p.parse_args(argv)
+    a.detector, a.depth_model = apply_mode(a.mode, a.detector, a.depth_model)
     if a.depth_model in RELATIVE_MODELS and a.height is None:
         p.error(f"--depth-model {a.depth_model} needs --height")
     if a.repeats < 1:
