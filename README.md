@@ -217,7 +217,7 @@ YOLOX-Nano trained on COCO finds almost nothing in straight-down drone video. `c
 4. Train (needs a CUDA build of PyTorch):
    `AERIAL_DATA_DIR=<data>/aerial python third_party/YOLOX/tools/train.py -f code/aerial/yolox_aerial.py -d 1 -b 16 --fp16 -c models/yolox/yolox_nano.pth`
 
-Trained weights follow the training data's licence, not this repo's MIT licence.
+Trained weights follow the training data's licence, not this repo's Apache-2.0 licence.
 
 ## Tests
 
@@ -225,7 +225,7 @@ Trained weights follow the training data's licence, not this repo's MIT licence.
 
 ## Licence
 
-The code in this repository is under the MIT licence (see `LICENSE`).
+The code in this repository is under the Apache License 2.0 (see `LICENSE`).
 Model weights, upstream code and datasets are not included and keep their own licences:
 see `models/README.md`, `third_party/README.md` and `docs/datasets.md`.
 In particular, Depth Anything V2 ViT-B weights are CC BY-NC 4.0 (non-commercial), and many

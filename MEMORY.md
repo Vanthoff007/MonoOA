@@ -1,7 +1,7 @@
 # MEMORY
 
 ## Setup
-- Project name MonoOA; code on github.com/Vanthoff007/MonoOA (branch main). Repo licence is MIT (set by the person in the repo's first commit), not Apache-2.0 as noted earlier.
+- Project name MonoOA; code on github.com/Vanthoff007/MonoOA (branch main). Repo licence is Apache-2.0 since 2026-12-27 (chosen by the person when they created the new repository); it was MIT before, so older notes that say MIT are out of date.
 - Only code, docs, notes and checksums are pushed; .gitignore keeps out .venv, data/, outputs/, weights and third_party clones.
 - Target: UAV obstacle avoidance, monocular camera, classes trees/buildings/people, 5 m/s max, tight spaces. Target board: Qualcomm RB5 (QRB5165). Other boards were compared on 2026-12-20 and dropped (see FEATURES.md, Decided against).
 - Folders: `code/` (pipeline, `code/tools/`), `docs/` (architecture.md/.pdf, datasets.md), `models/` (weights + SHA256SUMS), `third_party/` (upstream repos at pinned commits), `data/diode/` and `data/coco/` (test sets). Only `code/`, `docs/`, notes and `requirements.txt` are meant for git (see .gitignore).
@@ -13,7 +13,7 @@
 - Laptop: Intel Core Ultra 7 155H (16 cores / 22 threads, AVX2 + AVX-VNNI, no AVX-512), 30 GiB RAM, NVIDIA RTX A500 Laptop 4 GB (compute 8.6), Ubuntu 24.04. `.venv` torch is CPU-only.
 
 ## Decisions
-- 2026-12-21: the person says this is a non-commercial hobby project to open source, and they can change the GitHub licence if needed. So non-commercial training data is acceptable. Same day they chose the mixed plan: VisDrone + Semantic Drone Dataset + own labelled frames; code stays MIT, weights published separately under the datasets' terms. Then (same day) they said they would rather avoid training: training and the CUDA PyTorch install are on hold; `code/aerial/` stays as written, uncommitted.
+- 2026-12-21: the person says this is a non-commercial hobby project to open source, and they can change the GitHub licence if needed. So non-commercial training data is acceptable. Same day they chose the mixed plan: VisDrone + Semantic Drone Dataset + own labelled frames; code keeps the repo licence, weights published separately under the datasets' terms. Then (same day) they said they would rather avoid training: training and the CUDA PyTorch install are on hold; `code/aerial/` stays as written, uncommitted.
 - 2026-12-21: the person moved the focus to a front-view (forward camera) obstacle-avoidance proof of concept; top-down work is on hold. The person specified it: per-frame command for the drone printed top-left, detections and depth side by side, no flight controller yet; find data + camera parameters, or describe a video for them to record in AirSim (CityEnviron or Neighborhood maps). Built in `run_video.py --advise` + `realtime/advisor.py` + `realtime/ground.py` + `realtime/render.py`. Person chose both TartanAir download and their own AirSim recording (2026-12-21). TartanAir via Hugging Face (theairlabcmu/tartanair) because the AirLab server timed out; data in `data/tartanair/` (git-ignored).
 - 2026-12-22: the person asked to fix existing front-view issues while they record AirSim; safety margin x1.5 chosen by the assistant (held-out split), trade-off table in ISSUE #30 so the person can pick another value.
 - 2026-12-22: the AirSim work happens in a separate project that cannot see this repo, so `docs/airsim_recording.md` must stay self-contained (no repo paths or scripts); the in-repo processing steps for handed-over runs live in README.

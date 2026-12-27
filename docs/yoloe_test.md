@@ -2,7 +2,7 @@
 
 Question: does YOLOE-26n, given the names person, tree and building, detect those obstacles well enough on the forward-view AirSim flights to replace YOLOX-Nano, and what does it cost?
 
-**Result: not adopted. The person chose to keep YOLOX-Nano (2026-12-22).** It is good on buildings and slightly better on people, costs almost no extra speed at the same input width, but misses most conifers, and its licences do not fit an MIT project.
+**Result: not adopted. The person chose to keep YOLOX-Nano (2026-12-22).** It is good on buildings and slightly better on people, costs almost no extra speed at the same input width, but misses most conifers, and its licences do not fit this project's permissive licence.
 
 ## Setup
 - Ultralytics 8.4.253, weights `yoloe-26n-seg.pt`, names fixed before export. Tested in its own environment; nothing from it is in the main environment or in this repository.
@@ -42,7 +42,7 @@ The YOLOE input has 23% fewer pixels than YOLOX's square one, which helps its sp
 ## Licences
 - Ultralytics code, its CLIP package and the YOLOE weights: AGPL-3.0 (package metadata and the licence of the repository that hosts the weights).
 - Text encoder (MobileCLIP2-B, 254 MB, used only before export): Apple's model page lists `apple-amlr`, Apple's research licence. Check its terms before publishing anything made with it.
-- MonoOA is MIT, so shipping YOLOE would probably mean changing the project licence. This is a reading of the licences, not legal advice.
+- MonoOA has a permissive licence (Apache-2.0), so shipping YOLOE would probably mean changing the project licence. This is a reading of the licences, not legal advice.
 
 ## Limits
 Simulated scenes only, few distinct obstacles (one conifer row, one tree trunk, a few buildings), and neighbouring frames are nearly the same, so treat the percentages as rough.
