@@ -1,6 +1,9 @@
 # Running the models on the Qualcomm RB5 (SNPE)
 
-Steps to convert YOLOX-Nano and the default depth model (Metric Video Depth Anything Small, one
+Sections 1 to 5 test the old default models one at a time. To run the whole pipeline with the default
+models (MiDaS Small and YOLOX-Tiny), do section 1 and then section 6.
+
+Steps to convert YOLOX-Nano and the old default depth model (Metric Video Depth Anything Small, one
 frame at a time) and check them on an RB5 (QRB5165, Ubuntu 20.04, 8 GB memory).
 
 Status on 2026-12-26: both models run on the RB5's GPU. YOLOX-Nano takes about 17 ms per frame. The
@@ -76,6 +79,42 @@ Copy `results/` and `speed/` back, then:
 .venv/bin/python code/realtime/snpe_test.py check --results <copied results folder>
 snpe-diagview --input_log <copied speed folder>/vda1_gpu_float16/SNPEDiag_0.log   # SDK terminal
 ```
+
+## 6. The whole pipeline (default models)
+
+Laptop, project environment, then the SDK terminal from section 3:
+
+```bash
+.venv/bin/python code/realtime/prepare_snpe.py
+```
+
+```bash
+# list.txt: paths of about 60 varied flight pictures, one per line; they set the 8-bit ranges
+python code/realtime/prepare_dsp.py --frames <list.txt>
+snpe-onnx-to-dlc -i models/midas/midas_v21_small_256.onnx -o models/snpe/midas.dlc
+snpe-onnx-to-dlc -i models/snpe/yolox_tiny_416_dsp.onnx -o models/snpe/yolox_tiny_float.dlc \
+  --quantization_overrides models/snpe/yolox_tiny_416_dsp.json
+snpe-dlc-quant --input_dlc models/snpe/yolox_tiny_float.dlc --output_dlc models/snpe/yolox_tiny.dlc \
+  --input_list models/snpe/yolox_tiny_416_calib/list.txt --use_per_channel_quantization --override_params
+```
+
+Settings and test frames (project environment):
+
+```bash
+.venv/bin/python code/realtime/prepare_rb5.py --out outputs/rb5_kit --frames <list.txt or video>
+```
+
+Copy these into one folder on the board: everything in `outputs/rb5_kit/`, the files in `code/rb5/`, `midas.dlc`,
+`yolox_tiny.dlc`, `lib/` (section 4), `inc/` (the contents of `$SDK/include/SNPE`) and `dsp/` with
+`libSnpeDspV66Skel.so` and `libQairtDspV66Skel.so` from `$SDK/lib/hexagon-v66/unsigned/`. There:
+
+```bash
+g++ -std=c++14 -O3 -march=armv8.2-a -Iinc main.cpp -o monooa_rb5 -Llib -lSNPE -lpthread
+bash run_test.sh <name> <seconds> <ms per frame> <height_m or telemetry.csv> [stop at, 1/1000 C] [high|balanced|saver]
+```
+
+Building heats the chip above 90 C for a moment, and the heat stop then ends the run at once, so let it cool first.
+The test repeats recorded frames. There is no camera capture and no link to a flight controller.
 
 ## RB5 result (2026-12-26)
 

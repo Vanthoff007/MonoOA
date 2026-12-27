@@ -1,7 +1,8 @@
 # Which models can reach 10 FPS on the RB5?
 
 Status on 2026-12-26: yes, with MiDaS v2.1 Small on the GPU and 8-bit YOLOX-Tiny on the DSP, if the
-flight height is known. No default model has been changed yet.
+flight height is known. This pair is the default since 2026-12-26. The whole pipeline (`code/rb5/`) was then
+timed on the board, see "Full pipeline" below.
 
 ## Both models together at a fixed rate
 
@@ -54,7 +55,7 @@ every 10th frame, and every 4th in the person runs. Cells show same command / un
 | VDA 210x280 | 137 ms | 70 / 7.6 / 5.8% | 67 / 1.7 / 0.6% | 2.1x true |
 | VDA 252x336 | 400 ms | 60 / 8.0 / 5.4% | - | - |
 | VDA 294x392 | not timed | 75 / 4.3 / 5.8% | 78 / 1.7 / 0.4% | 2.0x true |
-| VDA 392x518 (default) | 875 ms | 78 / 1.8 / 5.4% | 80 / 1.2 / 0.6% | 2.0x true |
+| VDA 392x518 (the default until 2026-12-26) | 875 ms | 78 / 1.8 / 5.4% | 80 / 1.2 / 0.6% | 2.0x true |
 
 - The 210x280 times include an exact rewrite of the attention blocks without 5-D tensors (115 -> 105 ms
   and 146 -> 137 ms). The other sizes do not have it yet.
@@ -68,7 +69,7 @@ Detectors at 416x416, same test as above:
 
 | Model | Licence | Version | Time | Person AP50 | Precision / recall at 0.35 | Found 0-10 m | Found 10-20 m |
 |---|---|---|---|---|---|---|---|
-| YOLOX-Nano (current) | Apache-2.0 | original | - | 62.9 | 84 / 53% | 9/12 | 14/23 |
+| YOLOX-Nano (the default until 2026-12-26) | Apache-2.0 | original | - | 62.9 | 84 / 53% | 9/12 | 14/23 |
 | NanoDet-Plus-m 416 | Apache-2.0 | 8-bit DSP, 2.1 MB | 36 ms | 61.6 | 75 / 54% | 8/12 | 13/23 |
 | YOLOX-Tiny | Apache-2.0 | 8-bit DSP, 5.9 MB | 33 ms | 68.8 | 87 / 59% | 8/12 | 9/23 |
 
@@ -92,14 +93,87 @@ height. A real drone would need a height sensor, and slopes or a hidden ground w
   board's GPU at both precisions and on its CPU, so it comes from the conversion. The scores are not worse.
 - With an assumed height 0.4 m too low or too high (15%), MiDaS on the RB5 keeps 74 to 76% same command and
   1.9 to 2.1% unsafe on round 3. At 0.8 m too low it blocks more often (70% same command).
-- The ground fit worked on all 756 frames. If it fails, the test code reads everything as far away, which is
-  unsafe, so real code must treat a failed fit as "no depth".
+- Wider height errors (2026-12-26, MiDaS outputs from the RB5, margin x1.5, true height about 2.7 m). Cells
+  show same command / unsafe / over-cautious:
+
+  | Height error | airsim3m | Round 3 | Person at 10-20 m reads |
+  |---|---|---|---|
+  | -1.5 m | 43 / 4.7 / 22.8% | 43 / 1.9 / 20.4% | 0.5x true |
+  | -1.0 m | 58 / 6.5 / 12.0% | 62 / 1.9 / 8.3% | 0.8x true |
+  | -0.5 m | 66 / 4.7 / 9.4% | 75 / 1.7 / 2.7% | 1.0x true |
+  | none | 75 / 4.7 / 6.5% | 79 / 1.7 / 2.3% | 1.2x true |
+  | +0.5 m | 75 / 4.3 / 4.7% | 76 / 2.1 / 1.9% | 1.4x true |
+  | +1.0 m | 76 / 5.1 / 4.3% | 72 / 2.3 / 1.5% | 1.6x true |
+  | +1.5 m | 73 / 7.6 / 4.0% | 72 / 2.5 / 0.6% | 1.9x true |
+  | +2.0 m | 71 / 9.1 / 4.0% | 70 / 2.7 / 0.8% | 2.1x true |
+
+  Too low makes the advice block too often; too high makes it less safe. This matters because a barometer
+  drifts, and it gives height above take-off, not above the ground below. The drone's own barometer error
+  has not been measured.
+- In this test the ground fit worked on all 756 frames, but a poor fit read everything as far away, which is
+  unsafe. The pipeline is stricter: with too few ground points it reports "no depth" and says STOP. That
+  happens on 35 of 276 frames (airsim3m) and 13 of 480 (round 3).
+- Camera tilt matters more than height (MiDaS outputs from the RB5, pipeline code, tilt not corrected for).
+  Cells show same command / unsafe / over-cautious; the rest are mostly STOP because no ground was found:
+
+  | Tilt error | airsim3m | Round 3 |
+  |---|---|---|
+  | -5 degrees | 69 / 5.1 / 6.9% | 69 / 2.3 / 1.2% |
+  | -3 degrees | 78 / 2.9 / 6.2% | 71 / 1.9 / 2.1% |
+  | -1 degree | 79 / 3.3 / 6.9% | 75 / 1.7 / 2.7% |
+  | none | 73 / 3.3 / 8.3% | 78 / 1.5 / 2.9% |
+  | +1 degree | 66 / 2.9 / 9.4% | 72 / 1.5 / 3.5% |
+  | +3 degrees | 45 / 2.5 / 14.9% | 47 / 1.0 / 7.1% |
+  | +5 degrees | 33 / 1.8 / 21.4% | 24 / 1.0 / 17.9% |
+
+  In the recordings the drone body pitched by up to 11 to 16 degrees while the camera stayed level. This project
+  assumes a camera fixed to the body, so it needs the pitch angle from the flight controller for every frame.
 - The 8-bit MiDaS did not start on the DSP (transport error). It was not needed.
+
+## Old and new default, whole flights
+
+Laptop engines, `check_advisor.py` on every 4th frame, height set to 2.7 m, margin x1.5. Same command / unsafe /
+over-cautious:
+
+| Default | airsim3m (550 frames) | Round 3 (983 frames) | Laptop speed | Memory (process / GPU) |
+|---|---|---|---|---|
+| New: MiDaS Small + YOLOX-Tiny | 72 / 5.4 / 6.2% | 72 / 1.9 / 3.6% | 175 FPS | 832 / 102 MB |
+| Old: VDA 392x518 + YOLOX-Nano | 79 / 1.6 / 5.5% | 84 / 0.9 / 0.4% | 51 FPS | 915 / 184 MB |
+
+The new default gives worse advice. It was chosen because the old one takes 0.9 s per frame on the RB5.
+The weakest flights for MiDaS are `r3_clear_2` (14% same command, against 70%) and `nb_run5b_house_row` (18%
+unsafe, against 9%).
+
+## Full pipeline
+
+`code/rb5/` on the board, 2026-12-26: 480 recorded AirSim frames (640x480) repeated at 10 per second, height set to
+2.7 m, both models at once. Times cover everything from a frame in memory to the command.
+
+| | "high" power setting | "balanced" (now the default) |
+|---|---|---|
+| Result | stopped by the heat limit after 12.6 minutes | full 15 minutes |
+| Frames per second | 10.0 (7,548 frames, 1 late) | 10.0 (9,000 frames, 1 late) |
+| Frame to command, median / slowest 1% / worst | 80 / 87 / 102 ms | 84 / 92 / 103 ms |
+| Depth, 16-bit GPU | 34 ms | 53 ms |
+| Detector, 8-bit DSP | 50 ms | 48 ms |
+| Image preparation (two in parallel) | 24 and 25 ms | 25 and 26 ms |
+| Boxes, metres and command | 3.6 ms | 3.6 ms |
+| Hottest sensor, start / highest | 55 / 85.7 C | 56 / 83.8 C |
+| GPU clock | 525 MHz | 305 MHz |
+| CPU load, 8 cores | 10% | 11% |
+| Process memory / GPU memory | 248 / 101 MB | 247 / 101 MB |
+
+- Commands against true depth, one pass over the 480 frames: 77 / 0.6 / 5.4%. "No depth" on 13 frames. Both runs gave
+  the same command on every frame.
+- Heat is the limit. In the last minutes of the balanced run the temperature was still creeping up (about 81 C), so
+  longer flights are not proven. No added airflow that we know of; room temperature not recorded.
+- "Late" counts frames that took longer than 100 ms.
+- Not included: camera capture, a real barometer or flight controller, other heights, real footage, power use.
 
 ## Summary
 
-- Suggested: MiDaS Small on the GPU, YOLOX-Tiny in 8-bit on the DSP. The only tested pair with usable commands
+- Chosen: MiDaS Small on the GPU, YOLOX-Tiny in 8-bit on the DSP. The only tested pair with usable commands
   that holds 10 FPS for both models. It needs the flight height above fairly flat ground.
 - Without a height source: VDA 210x280 with YOLOX-Tiny, with new depth at most about 5 times a second. It
   needs better cooling, since it reached 85 C in under 3 minutes.
-- The current full-size VDA is still the most accurate (80 / 1.2 / 0.6% on round 3), but takes 875 ms.
+- The old default, full-size VDA, is still the most accurate (80 / 1.2 / 0.6% on round 3), but takes 875 ms.

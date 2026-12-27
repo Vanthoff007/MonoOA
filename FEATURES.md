@@ -1,7 +1,10 @@
 # FEATURES
 
 ## Done
-- Default depth model is now Metric Video Depth Anything Small, one frame at a time (2026-12-22, the person agreed; `--depth-model vda1`, FP16, 392 x 518). Measured vs Depth Anything V2 Small on AirSim 3 m (margin x1.5): same command 78% vs 70%, unsafe 2.1% vs 6.3%; depth AbsRel 0.86 vs 1.95. Cost: 49.9 vs 61.7 FPS end to end (GPU depth 17.2 vs 13.2 ms), GPU memory 184 vs 134 MB, engine 69.2 vs 57.5 MB. `--depth-model dav2` still works. Comparison of all five options in `docs/depth_comparison.md`. Runtime libraries unchanged; einops (276 kB) for the export only.
+- New default pair (2026-12-26, the person agreed): MiDaS v2.1 Small + YOLOX-Tiny, metres from the flight height (`--height` or `--telemetry`), STOP when no ground is found. Laptop: 175 against 51 FPS, GPU memory 102 against 184 MB, process memory 832 against 915 MB. Weights: depth 66.8 against 116.6 MB (ONNX), detector 20.3 against 3.7 MB. Cost: worse advice (ISSUE 51). Old pair: `--depth-model vda1 --detector yolox`. No new libraries.
+- Full pipeline on the RB5 (2026-12-26, `code/rb5/`, C++ with only SNPE): 10 FPS for 15 minutes on recorded frames, 84 ms from frame to command, 247 MB process + 101 MB GPU memory, 11% CPU, peak 83.8 C in the "balanced" power setting. Commands: 77% as with true depth, 0.6% unsafe.
+- 8-bit detector conversion (2026-12-26, `code/realtime/prepare_dsp.py`): YOLOX-Tiny for the RB5's DSP, 5.9 MB, 48 ms. Runs in the SDK's own environment.
+- Earlier default (until 2026-12-26): Metric Video Depth Anything Small, one frame at a time (2026-12-22, the person agreed; `--depth-model vda1`, FP16, 392 x 518). Measured vs Depth Anything V2 Small on AirSim 3 m (margin x1.5): same command 78% vs 70%, unsafe 2.1% vs 6.3%; depth AbsRel 0.86 vs 1.95. Cost: 49.9 vs 61.7 FPS end to end (GPU depth 17.2 vs 13.2 ms), GPU memory 184 vs 134 MB, engine 69.2 vs 57.5 MB. `--depth-model dav2` still works. Comparison of all five options in `docs/depth_comparison.md`. Runtime libraries unchanged; einops (276 kB) for the export only.
 - Depth model picked (2026-12-20): Depth Anything V2 metric ViT-S (Apache-2.0, 99 MB, 24.8 M params; 1180 ms on desktop CPU). Beat MiDaS on equal terms (per-object AbsRel 0.40 vs 0.46). Now the default in `default.yaml`. Region: inner box, no SAM at runtime.
 - Model weights (2026-12-17): YOLOX-Nano 7.7 MB, MobileSAM 40.7 MB, SAM 2.1 Tiny 156 MB, MiDaS Swin2-Tiny 172 MB. Depth Anything V2 metric ViT-B (390 MB) was already there.
 - Single-image pipeline boilerplate (2026-12-17): YOLOX-Nano detection -> MobileSAM masks (optional) -> depth (Depth Anything V2 metric or MiDaS) -> distance per object. CLI in `code/main.py`, prints per-stage timings, saves annotated image and depth map.
@@ -22,7 +25,7 @@
 ## Working on
 - RB5 preparation (2026-12-25): `code/realtime/prepare_snpe.py` writes SNPE-ready copies of the ONNX models to `models/snpe/` (fixed shapes, only the outputs used, no operations missing from Qualcomm's GPU list). Sizes: YOLOX-Nano 3.7 MB (unchanged), depth 116.6 -> 116.0 MB. No new libraries. `code/realtime/snpe_test.py` makes a 5-frame test set with expected outputs and a board run script, and compares the RB5's outputs with them. Steps: `docs/rb5_test.md`. SNPE 2.50 converts both models: YOLOX-Nano 4.0 MB, depth 116.0 MB. On 5 simulator frames on the laptop CPU, converted vs original: 4 of 4 boxes match, depth AbsRel 0.00075 (worst 0.00089). SNPE's own memory estimate: 74 MiB and 916 MiB. Measured on the RB5's GPU on 2026-12-26: YOLOX-Nano 17 ms and 131 MiB, depth 0.88 s and 708 MiB (16-bit mode); full tables in `docs/rb5_test.md`.
 - Faster depth on the RB5 (2026-12-26): `code/realtime/matmul_conv.py`, used by `prepare_snpe.py`, writes fully connected layers as 1x1 convolutions. Depth 3.7 s -> 0.9 s per frame on the RB5's GPU, GPU memory 619 -> 499 MiB, model size unchanged (116 MB), output change 1.2e-6 at most on one random input. No new libraries.
-- RB5 model comparison (2026-12-26), in `docs/rb5_ablation.md`: MiDaS Small on the GPU with 8-bit YOLOX-Tiny on the DSP held 10 FPS for 15 minutes (34 and 45 ms per frame, 474 MB, about 80 C). Not the default, and the conversion code is not in the repo yet.
+- RB5 model comparison (2026-12-26), in `docs/rb5_ablation.md`: MiDaS Small on the GPU with 8-bit YOLOX-Tiny on the DSP held 10 FPS for 15 minutes (34 and 45 ms per frame, 474 MB, about 80 C). Now the default, see Done.
 - Streaming Video Depth Anything (`--depth-model vda`, ISSUE #35): works in FP32 only, 14.0 FPS, 860 MB GPU; scores below the one-frame mode, being checked.
 - AirSim run scoring (2026-12-22): `code/tools/airsim_run.py` links an AirSim run's colour and depth frames (checks matching timestamps) and makes a video, ready for `run_video.py --advise` and `check_advisor.py`. Results on the person's 8 runs in ISSUE #32.
 - Repeatable testing (2026-12-22): `bench.py` (repeated runs, FPS median/min/max, identical-command check, machine state and file hashes); `code/tools/tartanair_sample.py` (fixed test set with SHA-256 manifest). Commands proved deterministic (ISSUE #31).
@@ -33,6 +36,7 @@
 - Fixing the metric scale of DA V2 ViT-S for near objects (ISSUE #5).
 
 ## Planned
+- RB5: camera capture, live barometer and pitch input (needed, as the camera is assumed fixed to the drone), flight controller link (ISSUE 53). Longer runs with the drone's real cooling.
 - Offline SAM labelling of tree/building masks.
 
 ## Decided against

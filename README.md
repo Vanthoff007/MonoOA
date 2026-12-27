@@ -14,6 +14,7 @@ This is early boilerplate: one image in, objects with distances out.
     code/obstacle/          pipeline stages (detector, segmenter, depth, distance)
     code/configs/           YAML settings
     code/realtime/          video pipeline: ONNX export, TensorRT engines, benchmark
+    code/rb5/               the same pipeline in C++ for the RB5 (SNPE)
     code/evaluation/        ablation: speed, memory, depth and AP scoring
     code/tools/             helpers (Markdown to PDF)
     code/tests/             unit tests (no model weights needed)
@@ -64,11 +65,17 @@ Fair depth check (Depth Anything V2 re-scaled per image like MiDaS, boxes only, 
 
 ## Real-time video pipeline (NVIDIA GPU, TensorRT)
 
-YOLOX-Nano + Metric Video Depth Anything Small (one frame at a time, `--depth-model vda1`, the
-default since 2026-12-22; `--depth-model dav2` for Depth Anything V2 Small, 24% faster but more
-unsafe commands, see `docs/depth_comparison.md`) on video, both as TensorRT FP16 engines
+YOLOX-Tiny + MiDaS v2.1 Small (the default since 2026-12-26, because it is the pair that holds
+10 FPS on the RB5) on video, both as TensorRT FP16 engines
 running at the same time on separate CUDA streams; distance per object from the inner box.
 Needs an NVIDIA GPU and the TensorRT lines in `requirements.txt`.
+
+MiDaS gives no metres of its own. They come from the flight height: a plane at that height is fitted
+to the ground in the lower part of the picture. So the default needs `--height <metres>` or
+`--telemetry <csv>` (columns `height_m` and optionally `pitch_down_deg`, one row per frame), fairly
+flat ground in view, and a camera that is level or whose tilt is known. When the height is missing or
+no ground is found the command is STOP. The old default needs none of this and is more accurate, but
+is far too slow for the RB5: `--depth-model vda1 --detector yolox`. Numbers: `docs/rb5_ablation.md`.
 
     # 1. export static-shape ONNX (runs the upstream model code once)
     .venv/bin/python code/realtime/export_onnx.py
@@ -77,22 +84,26 @@ Needs an NVIDIA GPU and the TensorRT lines in `requirements.txt`.
     .venv/bin/python code/realtime/make_reference.py --video <path to video>
     # 3. build TensorRT engines (tied to this GPU and TensorRT version)
     .venv/bin/python code/realtime/build_engines.py
-    # 4. compare engines with the FP32 reference (YOLOX and Depth Anything V2; the Video Depth
+    # 4. compare engines with the FP32 reference (YOLOX-Nano and Depth Anything V2; the Video Depth
     #    Anything engine was checked against a CPU run of its ONNX file, ISSUE #35)
     .venv/bin/python code/realtime/check_engines.py
     # 5. run and benchmark on a video
-    .venv/bin/python code/realtime/run_video.py --video <path to video> [--depth-size 392] [--save out.mp4]
+    .venv/bin/python code/realtime/run_video.py --video <path to video> --height 2.7 [--save out.mp4]
 
 The ONNX files use opset 17 and no custom ops so the same files can be converted for
 the Qualcomm RB5.
 
 ## Qualcomm RB5 (SNPE)
 
-Both models run on the RB5's GPU with SNPE 2.50 (2026-12-26). YOLOX-Nano takes about 17 ms per
-frame; the depth model takes about 0.9 s and slows down as the board heats up, so the pair is not real
-time there yet. `code/realtime/prepare_snpe.py` prepares the
-ONNX files, and `code/realtime/snpe_test.py` makes a test set and compares the board's outputs.
-All steps: `docs/rb5_test.md`. Qualcomm's SDK is closed software and is not included.
+`code/rb5/` is the whole pipeline in C++: MiDaS Small on the GPU (16-bit), YOLOX-Tiny on the DSP (8-bit), then
+metres from the flight height and one command per frame. It holds 10 frames per second on the board (2026-12-26).
+It reads recorded frames only: no camera capture and no link to a flight controller yet. The board gets hot, so
+runs stop at 85 C.
+
+`code/realtime/prepare_snpe.py` and `prepare_dsp.py` prepare the models, `prepare_rb5.py` writes
+the settings and test frames for the board.
+Steps: `docs/rb5_test.md`. Results and limits: `docs/rb5_ablation.md`. Qualcomm's SDK is closed software and is
+not included.
 
 ## Forward-view demo (drone commands)
 
@@ -101,20 +112,20 @@ top-left corner (FORWARD, SLOW, LEFT, RIGHT, UP or STOP), with detections on the
 depth map with per-sector distances on the right. It is advice only; nothing is sent to a drone.
 
 ```bash
-.venv/bin/python code/realtime/run_video.py --video <forward video> --advise --save outputs/realtime/demo.mp4 --log outputs/realtime/commands.csv
+.venv/bin/python code/realtime/run_video.py --video <forward video> --height 2.7 --advise --save outputs/realtime/demo.mp4 --log outputs/realtime/commands.csv
 ```
 
 The ground (road, grass) is found by fitting a plane to the depth and is not counted as an
 obstacle; it is tinted green in the depth view. Thresholds are under `advisor:` and `ground:` in
 `code/configs/default.yaml`. To score the commands against true depth (TartanAir `.npy` or AirSim
-`.pfm`, or compressed `.npz`), run `code/realtime/check_advisor.py --images <frames> --depth <true depth>`. To record a
+`.pfm`, or compressed `.npz`), run `code/realtime/check_advisor.py --images <frames> --depth <true depth> --height <metres>`. To record a
 test video in AirSim, see `docs/airsim_recording.md` (written to be used on its own, outside
 this repo). For a handed-over AirSim run folder (`images/` with `.png` colour and `.pfm` depth):
 
 ```bash
 .venv/bin/python code/tools/airsim_run.py <run>          # links colour/ and depth/, writes <run>/run.mp4
-.venv/bin/python code/realtime/run_video.py --video <run>/run.mp4 --advise --save outputs/airsim/run_demo.mp4 --log outputs/airsim/run_commands.csv
-.venv/bin/python code/realtime/check_advisor.py --images <run>/colour --depth <run>/depth --out outputs/airsim/run_check.md
+.venv/bin/python code/realtime/run_video.py --video <run>/run.mp4 --height 2.7 --advise --save outputs/airsim/run_demo.mp4 --log outputs/airsim/run_commands.csv
+.venv/bin/python code/realtime/check_advisor.py --images <run>/colour --depth <run>/depth --height 2.7 --out outputs/airsim/run_check.md
 ```
 
 To save disk space, true-depth files can be replaced with lossless `.npz` copies (about 5x to 8x
@@ -167,8 +178,8 @@ and keep the machine state with the result:
 
 ```bash
 .venv/bin/python code/tools/tartanair_sample.py data/tartanair/extracted/neighborhood/Easy data/tartanair/sample10
-.venv/bin/python code/realtime/check_advisor.py --images data/tartanair/sample10/img --depth data/tartanair/sample10/dep --out outputs/tartanair/all_check.md
-.venv/bin/python code/realtime/bench.py --video <video> --repeats 5 --out outputs/realtime/bench.md
+.venv/bin/python code/realtime/check_advisor.py --depth-model vda1 --images data/tartanair/sample10/img --depth data/tartanair/sample10/dep --out outputs/tartanair/all_check.md
+.venv/bin/python code/realtime/bench.py --video <video> --height 2.7 --repeats 5 --out outputs/realtime/bench.md
 ```
 
 For the fairest speed numbers: laptop on mains power, CPU governor `performance`, nothing else
