@@ -13,3 +13,4 @@ third_party/*
 models/**/*.onnx
 models/**/*.engine
 models/**/*.dlc
+models/snpe/

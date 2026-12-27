@@ -1,8 +1,8 @@
 """Prepare the exported ONNX models for Qualcomm's SNPE converter (no SDK needed).
 
-From the project root, after export_onnx.py and export_vda.py:
+From the project root, after export_onnx.py (and export_vda.py for vda1):
     .venv/bin/python code/realtime/prepare_snpe.py
-Writes models/snpe/<name>.onnx for YOLOX-Nano and the depth model: only the outputs the drone
+Writes models/snpe/<name>.onnx for the detector and the depth model: only the outputs the drone
 uses, every tensor shape fixed, fully connected layers written as 1x1 convolutions (much faster
 on the RB5's GPU), and no operation outside GPU_OPS. Stops with an error if an
 unsupported operation is left. --check also runs both versions of each model on the CPU (slow
@@ -29,7 +29,8 @@ from realtime.sizes import onnx_name  # noqa: E402
 GPU_OPS = {"Add", "Concat", "Conv", "ConvTranspose", "Div", "Erf", "Gather", "InstanceNormalization",
            "LayerNormalization", "MatMul", "MaxPool", "Mul", "Relu", "Reshape", "Resize", "Sigmoid",
            "Slice", "Softmax", "Squeeze", "Transpose", "Unsqueeze"}
-MODELS = {"yolox": ("", ["raw"]), "vda1": ("518", ["depth"]), "dav2": ("518", ["depth"])}
+MODELS = {"yolox_tiny": ("", ["raw"]), "yolox": ("", ["raw"]),
+          "vda1": ("518", ["depth"]), "dav2": ("518", ["depth"])}
 
 
 def prepare(model: onnx.ModelProto, outputs: list[str]) -> onnx.ModelProto:
@@ -61,7 +62,7 @@ def largest_difference(a: onnx.ModelProto, b: onnx.ModelProto, output: str) -> t
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--models", nargs="+", default=["yolox", "vda1"], choices=list(MODELS))
+    p.add_argument("--models", nargs="+", default=["yolox_tiny"], choices=list(MODELS))
     p.add_argument("--onnx-dir", default="models/onnx")
     p.add_argument("--out", default="models/snpe")
     p.add_argument("--check", action="store_true", help="compare with the original on the CPU")

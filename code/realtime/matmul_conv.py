@@ -11,7 +11,7 @@ import numpy as np
 import onnx
 from onnx import helper, numpy_helper
 
-from realtime.fold_graph import _shapes
+from realtime.fold_graph import tensor_shapes
 
 MAX_IMAGE_WIDTH = 16384
 
@@ -40,7 +40,7 @@ def matmul_to_conv(model: onnx.ModelProto) -> onnx.ModelProto:
     """Copy of a static model with every MatMul by a fixed 2-D weight as a 1x1 convolution."""
     out = onnx.ModelProto()
     out.CopyFrom(model)
-    graph, shapes = out.graph, _shapes(out)
+    graph, shapes = out.graph, tensor_shapes(out)
     consts = {i.name: numpy_helper.to_array(i) for i in graph.initializer}
     outputs = {o.name for o in graph.output}
     users: dict[str, list] = {}

@@ -22,7 +22,7 @@ def _static_dims(value: onnx.ValueInfoProto) -> list[int] | None:
     return dims if all(d >= 0 for d in dims) else None
 
 
-def _shapes(model: onnx.ModelProto) -> dict[str, list[int]]:
+def tensor_shapes(model: onnx.ModelProto) -> dict[str, list[int]]:
     g = onnx.shape_inference.infer_shapes(model, data_prop=True).graph
     found = {v.name: _static_dims(v) for v in [*g.input, *g.value_info, *g.output]}
     return {k: v for k, v in found.items() if v is not None}
@@ -92,7 +92,7 @@ def _inline_branch(node: onnx.NodeProto, taken: bool) -> tuple[list, list]:
 
 def _fold_pass(model: onnx.ModelProto) -> bool:
     """One sweep over the graph; returns True if anything was folded."""
-    graph, shapes = model.graph, _shapes(model)
+    graph, shapes = model.graph, tensor_shapes(model)
     consts = {i.name: numpy_helper.to_array(i) for i in graph.initializer}
     outputs = {o.name for o in graph.output}
     nodes, changed = [], False
@@ -161,7 +161,7 @@ def fold_static_graph(model: onnx.ModelProto) -> onnx.ModelProto:
         _prune(out.graph)
     _bypass_no_ops(out)
     _prune(out.graph)
-    shapes = _shapes(out)
+    shapes = tensor_shapes(out)
     for o in out.graph.output:
         if o.name in shapes:
             o.CopyFrom(helper.make_tensor_value_info(
@@ -185,5 +185,5 @@ def keep_outputs(model: onnx.ModelProto, names: list[str]) -> onnx.ModelProto:
 
 def non_static_tensors(model: onnx.ModelProto) -> list[str]:
     """Names of node outputs whose shape cannot be worked out ahead of time."""
-    shapes = _shapes(model)
+    shapes = tensor_shapes(model)
     return [o for n in model.graph.node for o in n.output if o and o not in shapes]
