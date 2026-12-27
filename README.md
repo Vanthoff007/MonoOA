@@ -1,13 +1,80 @@
 # MonoOA: monocular obstacle avoidance
 
-Detect obstacles in an image, estimate depth from the same image, and report a distance for
-each object. The target is small, low-power hardware (Qualcomm RB5 on a UAV).
+MonoOA helps a small drone avoid obstacles with **one ordinary camera**: no lidar, no stereo pair. For every frame it
+finds objects, estimates how far away everything is, removes the ground, and suggests one command: FORWARD, SLOW,
+LEFT, RIGHT, UP or STOP.
 
-This is early boilerplate: one image in, objects with distances out.
+It is built for small, low-power hardware first. The default models hold 10 frames per second on a Qualcomm RB5 board.
+A second mode uses larger models on a computer with a good NVIDIA GPU.
+
+**Status: research prototype.** It runs on recorded video and simulated flights. It only gives advice: nothing is sent
+to a drone, and it has not been tested in real flight. Do not rely on it for safety.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    CAM["Camera frame<br/>(recorded video)"] --> DET["Detector<br/>YOLOX-Tiny"]
+    CAM --> DEP["Depth model<br/>MiDaS v2.1 Small"]
+    TEL["Flight height, pitch<br/>(typed in or file)"] --> MET["Metres and<br/>ground removal"]
+    DEP --> MET
+    DET -->|"boxes"| DIST["Distance<br/>per object"]
+    MET --> DIST
+    DET -->|"people"| ADV["Advisor<br/>3 x 3 grid,<br/>hold filter"]
+    MET --> ADV
+    ADV --> CMD["FORWARD, SLOW,<br/>LEFT, RIGHT,<br/>UP or STOP"]
+    CMD -.-> FC["Flight controller<br/>(not built yet)"]
+    classDef todo stroke-dasharray: 5 5
+    class FC todo
+```
+
+The diagram shows the default mode. The dashed box is not built yet, and neither are
+live camera and height input. The two models run at the same time. If the height
+is missing or no ground is found in this mode, the command is STOP.
+
+The detector knows the 80 COCO classes, such as people and cars, but not trees or buildings. Those are avoided through
+the depth map only.
+
+| | Edge mode (default) | GPU mode (`--mode gpu`) |
+|---|---|---|
+| Detector | YOLOX-Tiny, 416 x 416 | RF-DETR Large, 896 x 896 |
+| Depth | MiDaS v2.1 Small, 256 x 256 | Video Depth Anything Small (metric), 392 x 518 |
+| Metres come from | the flight height | the depth model itself, no height needed |
+| Speed on an RTX A500 laptop GPU | 171 FPS | 19 FPS |
+| GPU memory / process memory there | 102 / 829 MB | 268 / 900 MB |
+| Person detection (AP50, 200 COCO photos) | 68.8 | 90.4 |
+| Speed on the RB5 | 10 FPS | not meant for it |
+
+On the RB5 the default pair held 10 FPS for 15 minutes, with about 84 ms from frame to command. Heat is the limit there.
+Each model is explained in `docs/architecture.md`; the measurements are in `docs/rb5_ablation.md` and
+`docs/best_accuracy.md`.
+
+## Tech stack
+
+| Part | What is used |
+|---|---|
+| Languages | Python 3.12 (laptop, tools, tests), C++14 (RB5 program) |
+| Models | YOLOX, MiDaS, RF-DETR, Video Depth Anything; MobileSAM in the single-image tool |
+| Laptop inference | NVIDIA TensorRT 11.5, 16-bit, called directly without PyTorch |
+| Board inference | Qualcomm SNPE 2.50: depth on the GPU (16-bit), detector on the DSP (8-bit) |
+| Model exchange | PyTorch 2.15 to ONNX (opset 17), then TensorRT or SNPE |
+| Image and maths | OpenCV, NumPy; the RB5 program uses only the C++ standard library and SNPE |
+| Hardware used | Qualcomm RB5 (QRB5165, 8 GB), NVIDIA RTX A500 laptop GPU (4 GB) |
+| Test data | AirSim, TartanAir, DIODE, COCO (`docs/datasets.md`) |
+| Environment and tests | uv, pytest |
+
+## Not built yet
+
+- Live camera capture. The programs read recorded frames.
+- Live height from the barometer and live pitch. The camera is assumed fixed to the drone, so pitch is needed for every frame.
+- The link to a flight controller.
+- Tests on real flights and longer runs with the drone's own cooling.
+
+Known problems and open questions are in `ISSUE.md`, the full feature list in `FEATURES.md`.
 
 ## Layout
 
-    docs/architecture.md    how each model is built (PDF: docs/architecture.pdf)
+    docs/architecture.md    the pipeline and how each model is built (PDF: docs/architecture.pdf)
     docs/datasets.md        test datasets, sizes, licences
     docs/rb5_test.md        convert the models with SNPE and test them on the RB5
     docs/best_accuracy.md   what a laptop GPU can reach with stronger models
@@ -41,7 +108,10 @@ refresh the lock with `uv pip freeze -p .venv` (header lines kept).
 
 Then fetch the weights (models/README.md) and the upstream repos (third_party/README.md).
 
-## Run
+## Run on a single image
+
+This is the first, CPU-only version: YOLOX-Nano, MobileSAM and a depth model on one picture, objects with distances out.
+For video and commands see "Real-time video pipeline" below.
 
     .venv/bin/python code/main.py --image data/diode/val/outdoor/<...>.png --out outputs/
     .venv/bin/python code/main.py --image <img> --depth midas      # relative depth, no metres
