@@ -9,8 +9,8 @@
 - Model weights (2026-12-17): YOLOX-Nano 7.7 MB, MobileSAM 40.7 MB, SAM 2.1 Tiny 156 MB, MiDaS Swin2-Tiny 172 MB. Depth Anything V2 metric ViT-B (390 MB) was already there.
 - Single-image pipeline boilerplate (2026-12-17): YOLOX-Nano detection -> MobileSAM masks (optional) -> depth (Depth Anything V2 metric or MiDaS) -> distance per object. CLI in `code/main.py`, prints per-stage timings, saves annotated image and depth map.
 - Unit tests for distance, pre-processing and config (no weights needed).
-- Architecture docs for all five models in `docs/architecture.md` (2026-12-17): diagrams, layer settings, parameter counts from the weight files.
-- PDF of the architecture doc (`docs/architecture.pdf`, 558 kB, 7 pages), built by `code/tools/md_to_pdf.py` (mermaid-cli + headless Chrome) (2026-12-17).
+- README overview and architecture document (2026-12-17, rewritten 2026-12-27): project description, pipeline diagram, tech stack and what is not built yet in `README.md`; the current pipeline and all models, with parameter counts from the weight files, in `docs/architecture.md`. No effect on speed or size.
+- PDF of the architecture doc (`docs/architecture.pdf`), built by `code/tools/md_to_pdf.py` (mermaid-cli + headless Chrome) (2026-12-17, rebuilt 2026-12-27).
 - COCO val2017 test set (2026-12-17): 5,000 photos, 2,693 with people; boxes, masks and keypoints. See `docs/datasets.md`.
 
 - Ablation run (2026-12-17, desktop CPU, 4 threads): results in `outputs/ablation/report.md`. Per model: YOLOX-Nano 29 ms / 7.7 MB / +141 MB RAM; MiDaS Swin2-Tiny 266 ms / 172 MB / +486 MB; DA V2 ViT-S 1180 ms / 99 MB / +528 MB; DA V2 ViT-B 2832 ms / 390 MB / +956 MB; MobileSAM 849 ms + 40 ms per box / 41 MB / +504 MB; SAM 2.1 Tiny 1386 ms + 32 ms per box / 156 MB / +893 MB. YOLOX-Nano COCO AP 0.257 (person 0.384).
