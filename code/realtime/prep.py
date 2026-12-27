@@ -40,6 +40,16 @@ def yolox_input(frame_bgr: np.ndarray, size: int, pad_value: int = 114,
     return blob, ratio
 
 
+def midas_input(frame_bgr: np.ndarray, height: int, width: int, out: np.ndarray = None) -> np.ndarray:
+    """Squash to height x width, BGR->RGB, 0..1 (this MiDaS export normalises inside the model)."""
+    check_frame(frame_bgr)
+    x = _out(out, (1, 3, height, width))
+    planes = cv2.split(cv2.resize(frame_bgr, (width, height), interpolation=cv2.INTER_CUBIC))
+    for c, plane in enumerate(planes[::-1]):
+        cv2.multiply(plane, 1.0, dst=x[0, c], scale=1.0 / 255.0, dtype=cv2.CV_32F)
+    return x
+
+
 def dav2_input(frame_bgr: np.ndarray, height: int, width: int, out: np.ndarray = None) -> np.ndarray:
     """Resize to the engine's fixed height x width, BGR->RGB, ImageNet-normalise.
 

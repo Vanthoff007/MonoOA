@@ -4,12 +4,13 @@ from pathlib import Path
 from realtime.build_engines import engine_path
 from realtime.sizes import onnx_name
 
-DEPTH_MODELS = ["dav2", "metric3d", "vda", "vda1"]
-# default since 2026-12-22: fewest unsafe commands measured (docs/depth_comparison.md)
-DEFAULT_DEPTH_MODEL = "vda1"
-DEPTH_MODEL_HELP = ("depth engine: dav2 = Depth Anything V2 metric (faster: 62 vs 50 FPS), metric3d = Metric3D v2 "
+DEPTH_MODELS = ["midas", "dav2", "metric3d", "vda", "vda1"]
+# default since 2026-12-26: holds 10 FPS on the RB5 (docs/rb5_ablation.md); needs the flight height
+DEFAULT_DEPTH_MODEL = "midas"
+RELATIVE_MODELS = ("midas",)          # no metres of their own: need the flight height
+DEPTH_MODEL_HELP = ("depth engine: midas = MiDaS v2.1 Small (default, needs --height or --telemetry), dav2 = Depth Anything V2 metric (faster: 62 vs 50 FPS), metric3d = Metric3D v2 "
                     "ViT-S, vda = Metric Video Depth Anything Small (streaming, temporal memory), "
-                    "vda1 = the same model one frame at a time (default)")
+                    "vda1 = the same model one frame at a time")
 
 
 def open_depth_engine(model: str, size_key: str, onnx_dir: Path, eng_dir: Path, precision: str):

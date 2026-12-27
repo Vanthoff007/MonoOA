@@ -15,10 +15,16 @@ detector:
   input_size: 416      # YOLOX-Nano test size
   depth_mult: 0.33
   width_mult: 0.25
+  depthwise: true      # true for Nano, false for Tiny
   num_classes: 80      # COCO
   conf_threshold: 0.35
   nms_threshold: 0.45
   keep_classes: []     # COCO names to keep, e.g. [person]; empty keeps all
+
+detector_tiny:         # what differs for YOLOX-Tiny, the default detector of the real-time pipeline
+  weights: models/yolox/yolox_tiny.pth
+  width_mult: 0.375
+  depthwise: false
 
 segmenter:
   enabled: true
@@ -42,6 +48,9 @@ depth:
     weights: models/midas/dpt_swin2_tiny_256.pt
     model_type: dpt_swin2_tiny_256
 
+  midas_small:         # used by the real-time pipeline only
+    weights: models/midas/midas_v21_small_256.onnx
+
 distance:
   percentile: 10.0     # nearest-surface estimate: low percentile of metric depth inside the object
   box_shrink: 0.2      # when no mask: use the inner box, trimmed by this fraction per side
@@ -61,6 +70,15 @@ advisor:               # forward-view demo (run_video.py --advise); advice only,
   distance_margin: 1.5 # all thresholds x 1.5: the depth model reads ~1.34x too far (ISSUE #30)
   stats_stride: 2      # every 2nd pixel per axis for sector statistics (4x fewer pixels)
   hold_frames: 3       # a new command must repeat this many frames before it is shown (STOP is immediate)
+
+height:                # metres for MiDaS from the flight height (realtime/height_scale.py)
+  hfov_deg: 90.0       # forward camera horizontal field of view
+  min_height_m: 1.0    # outside min..max the height is refused: no depth, so STOP
+  max_height_m: 10.0
+  max_pitch_deg: 30.0  # camera tilted more than this: no depth, so STOP
+  sample_from_row: 0.6 # fit the ground on the image below this fraction of the height
+  min_inlier_frac: 0.3 # fewer ground points than this: no depth, so STOP
+  obstacle_height_m: 0.5  # pixels higher than this above the ground are obstacles
 
 ground:                # ground removal for the forward-view demo (realtime/ground.py)
   enabled: true

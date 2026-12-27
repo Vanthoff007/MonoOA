@@ -118,6 +118,12 @@ def decide(depth: np.ndarray, cfg: AdvisorConfig, people_ahead_m: list = (),
     return Decision(STOP, f"{blocked_by}; no clear side", ahead, s, ignored)
 
 
+def no_depth(cfg: AdvisorConfig, reason: str) -> Decision:
+    """STOP: without usable depth nothing is known to be clear."""
+    return Decision(STOP, f"no depth: {reason}", float("nan"),
+                    np.full((cfg.rows, cfg.cols), np.nan, np.float32))
+
+
 class CommandFilter:
     """Change the shown command only after it is proposed `hold` frames in a row (no flicker).
 

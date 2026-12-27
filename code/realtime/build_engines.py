@@ -173,7 +173,7 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
     onnx_dir, out_dir = resolve(args.onnx_dir), resolve(args.out)
     precision = "fp32" if args.fp32 else ("fp16all" if args.fp16_all else "fp16")
-    names = args.names or ([onnx_name("yolox")] + [onnx_name("dav2", k) for k in args.depth_sizes]
+    names = args.names or ([onnx_name("yolox_tiny"), onnx_name("midas"), onnx_name("yolox")] + [onnx_name("dav2", k) for k in args.depth_sizes]
                            + [onnx_name("vda1", "518")])
     for name in names:
         src = onnx_dir / name

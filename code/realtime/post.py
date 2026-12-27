@@ -54,6 +54,10 @@ def yolox_decode(raw: np.ndarray, grids: np.ndarray, strides: np.ndarray, ratio:
     xyxy[:, [0, 2]] = xyxy[:, [0, 2]].clip(0, w)
     xyxy[:, [1, 3]] = xyxy[:, [1, 3]].clip(0, h)
     score, cls_id = score[sel], cls_id[sel]
+    inside = (xyxy[:, 2] > xyxy[:, 0]) & (xyxy[:, 3] > xyxy[:, 1])   # drop boxes in the padding
+    xyxy, score, cls_id = xyxy[inside], score[inside], cls_id[inside]
+    if not len(score):
+        return []
     xywh = np.concatenate((xyxy[:, :2], xyxy[:, 2:] - xyxy[:, :2]), axis=1)
     idx = cv2.dnn.NMSBoxesBatched(xywh.tolist(), score.tolist(), cls_id.tolist(), conf, nms)
     idx = np.asarray(idx, dtype=int).reshape(-1)

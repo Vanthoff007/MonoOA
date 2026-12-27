@@ -2,7 +2,7 @@
 spread, plus everything needed to reproduce the run.
 
 From the project root:
-    .venv/bin/python code/realtime/bench.py --video <video> --repeats 5 --out outputs/realtime/bench.md
+    .venv/bin/python code/realtime/bench.py --video <video> --height 2.7 --repeats 5 --out outputs/realtime/bench.md
 Each repeat is a fresh process (same as a real start). With --advise the per-frame command logs of
 all repeats are compared: they must be byte-identical. Speed is never exactly the same run to run
 (clocks, temperature, other programs); the report gives median, min and max FPS and the machine
@@ -16,6 +16,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from realtime.depth_engine import DEFAULT_DEPTH_MODEL, DEPTH_MODELS, RELATIVE_MODELS  # noqa: E402
+from realtime.sizes import DETECTORS  # noqa: E402
 
 RUNNER = Path(__file__).resolve().parent / "run_video.py"
 FPS_RE = re.compile(r"end-to-end: ([0-9.]+) FPS")
@@ -58,8 +62,11 @@ def machine_state() -> dict:
 
 
 def run_once(args, log: Path) -> tuple:
-    cmd = [sys.executable, str(RUNNER), "--video", str(args.video), "--depth-size", args.depth_size,
-           "--precision", args.precision, "--frames", str(args.frames)]
+    cmd = [sys.executable, str(RUNNER), "--video", str(args.video), "--depth-model", args.depth_model,
+           "--detector", args.detector, "--precision", args.precision, "--frames", str(args.frames)]
+    for flag, value in (("--depth-size", args.depth_size), ("--height", args.height)):
+        if value is not None:
+            cmd += [flag, str(value)]
     if args.advise:
         cmd += ["--advise", "--log", str(log)]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -76,7 +83,10 @@ def main(argv=None) -> int:
     p.add_argument("--video", type=Path, required=True)
     p.add_argument("--repeats", type=int, default=5)
     p.add_argument("--frames", type=int, default=0, help="0 = whole video")
-    p.add_argument("--depth-size", default="518", choices=["518", "392"])
+    p.add_argument("--depth-model", default=DEFAULT_DEPTH_MODEL, choices=DEPTH_MODELS)
+    p.add_argument("--detector", default=DETECTORS[0], choices=DETECTORS)
+    p.add_argument("--depth-size", default=None, help="default: the first size of the depth model")
+    p.add_argument("--height", type=float, help="flight height in metres (needed by midas)")
     p.add_argument("--precision", default="fp16", choices=["fp16", "fp16all", "fp32"])
     p.add_argument("--no-advise", dest="advise", action="store_false",
                    help="benchmark detection + depth only, without the command step")
@@ -84,6 +94,8 @@ def main(argv=None) -> int:
     p.add_argument("--config", default="code/configs/default.yaml")
     p.add_argument("--out", type=Path, help="write a markdown report here")
     a = p.parse_args(argv)
+    if a.depth_model in RELATIVE_MODELS and a.height is None:
+        p.error(f"--depth-model {a.depth_model} needs --height")
     if a.repeats < 1:
         p.error("--repeats must be at least 1")
     if not a.video.is_file():
@@ -99,7 +111,7 @@ def main(argv=None) -> int:
             print(f"repeat {i + 1}/{a.repeats}: {f:.1f} FPS")
 
     eng = sorted(Path(a.engines).glob(f"*{a.precision}.engine"))
-    lines = [f"# Benchmark: {a.video.name}, {a.repeats} repeats", "",
+    lines = [f"# Benchmark: {a.video.name}, {a.detector} + {a.depth_model}, {a.repeats} repeats", "",
              f"- FPS median {statistics.median(fps):.1f}, min {min(fps):.1f}, max {max(fps):.1f} "
              f"(all: {', '.join(f'{x:.1f}' for x in fps)})"]
     if a.advise:

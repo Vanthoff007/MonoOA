@@ -1,10 +1,12 @@
 """Run detection + depth + distance on a video with TensorRT, and benchmark it.
 
 From the project root (no upstream model code needed; engines from build_engines.py):
-    .venv/bin/python code/realtime/run_video.py --video <path to video>
-    .venv/bin/python code/realtime/run_video.py --video <...> --depth-size 392 --save outputs/realtime/out.mp4
-    .venv/bin/python code/realtime/run_video.py --video <forward video> --advise \
+    .venv/bin/python code/realtime/run_video.py --video <path to video> --height 2.7
+    .venv/bin/python code/realtime/run_video.py --video <...> --depth-model vda1 --save outputs/realtime/out.mp4
+    .venv/bin/python code/realtime/run_video.py --video <forward video> --height 2.7 --advise \
         --save outputs/realtime/demo.mp4 --log outputs/realtime/commands.csv
+The default depth model (MiDaS Small) needs the flight height to give metres: --height for a fixed
+value, or --telemetry for a CSV with one row per frame. Without a usable depth the command is STOP.
 --advise turns on the forward-view demo: one drone command per frame (advice only), shown
 top-left, with detections and the depth map side by side in the saved/shown video.
 The two engines run on separate CUDA streams at the same time. By default the CPU
@@ -23,16 +25,18 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from obstacle.coco_classes import COCO_CLASSES  # noqa: E402
 from obstacle.config import DEFAULT_CONFIG, load_config, resolve  # noqa: E402
-from realtime.advisor import AdvisorConfig, CommandFilter, decide  # noqa: E402
+from realtime.advisor import AdvisorConfig, CommandFilter, decide, no_depth  # noqa: E402
 from realtime.build_engines import engine_path  # noqa: E402
 from realtime.ground import GroundConfig, obstacle_mask  # noqa: E402
+from realtime.height_scale import HeightConfig, metres_from_height  # noqa: E402
 from realtime.post import Box, box_distance, yolox_decode, yolox_grids  # noqa: E402
 from realtime.render import compose  # noqa: E402
-from realtime.prep import dav2_input, yolox_input  # noqa: E402
+from realtime.prep import dav2_input, midas_input, yolox_input  # noqa: E402
 from realtime.depth_engine import (DEFAULT_DEPTH_MODEL, DEPTH_MODELS, DEPTH_MODEL_HELP,  # noqa: E402
-                                   open_depth_engine)
-from realtime.sizes import depth_scale, pick_depth_size, YOLOX_SIZE, onnx_name  # noqa: E402
+                                   RELATIVE_MODELS, open_depth_engine)
+from realtime.sizes import DETECTORS, depth_scale, pick_depth_size, YOLOX_SIZE, onnx_name  # noqa: E402
 from realtime.stats import format_table, summarize_ms  # noqa: E402
+from realtime.telemetry import Telemetry  # noqa: E402
 from realtime.trt_runtime import TrtEngine, gpu_memory_used_mb, init_cuda  # noqa: E402
 from realtime.video_source import VideoSource  # noqa: E402
 
@@ -43,6 +47,12 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--video", required=True, help="path to a video file")
     p.add_argument("--depth-model", default=DEFAULT_DEPTH_MODEL, choices=DEPTH_MODELS, help=DEPTH_MODEL_HELP)
+    p.add_argument("--detector", default=DETECTORS[0], choices=DETECTORS,
+                   help="yolox_tiny (default) or yolox = YOLOX-Nano (smaller, less accurate)")
+    p.add_argument("--height", type=float, help="fixed flight height above the ground in metres (midas)")
+    p.add_argument("--pitch-down", type=float, default=0.0,
+                   help="with --height: degrees the camera looks below the horizon (default 0)")
+    p.add_argument("--telemetry", help="CSV with height_m[,pitch_down_deg], one row per frame (midas)")
     p.add_argument("--depth-size", default=None,
                    help="dav2: 518 -> 392x518, 392 -> 294x392; metric3d: 560 -> 420x560, "
                         "448 -> 336x448, 616 -> 616x812; vda/vda1: 518 -> 392x518 (default: first)")
@@ -60,7 +70,10 @@ def parse_args(argv=None):
     p.add_argument("--onnx-dir", default="models/onnx")
     p.add_argument("--engines", default="models/trt")
     p.add_argument("--config", default=str(DEFAULT_CONFIG))
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    if a.depth_model in RELATIVE_MODELS and (a.height is None) == (a.telemetry is None):
+        p.error(f"--depth-model {a.depth_model} needs the flight height: --height or --telemetry")
+    return a
 
 
 def people_in_path(boxes: list[Box], frame_w: int, cols: int) -> list[float]:
@@ -88,13 +101,16 @@ class Advise:
             self.log = open(log_path, "w")
             self.log.write("frame,command,proposed,ahead_m,reason\n")
 
-    def __call__(self, depth, boxes, times):
+    def __call__(self, depth, boxes, times, keep=None):
+        """keep: ground mask if already known; depth None: no usable depth, so STOP."""
         t0 = time.perf_counter()
-        keep = None
-        if self.ground.enabled:
+        if depth is not None and keep is None and self.ground.enabled:
             keep, found = obstacle_mask(depth, self.ground)
             keep = keep if found else None          # no ground found: ignore bottom rows
-        d = decide(depth, self.cfg, people_in_path(boxes, self.frame_w, self.cfg.cols), keep)
+        if depth is None:
+            d = no_depth(self.cfg, "no height or no ground found")
+        else:
+            d = decide(depth, self.cfg, people_in_path(boxes, self.frame_w, self.cfg.cols), keep)
         cmd = self.filter(d.command)
         times["advise"].append((time.perf_counter() - t0) * 1e3)
         if self.log is not None:
@@ -139,6 +155,7 @@ class Postprocess:
                              self.keep_ids)
         t1 = time.perf_counter()
         boxes = [Box(b.xyxy, b.score, b.class_id,
+                     None if depth is None else
                      box_distance(depth, b.xyxy, self.hw, self.shrink, self.pct, self.min_px))
                  for b in boxes]
         times["decode_nms"].append((t1 - t0) * 1e3)
@@ -152,11 +169,15 @@ def main(argv=None) -> int:
     onnx_dir, eng_dir = resolve(args.onnx_dir), resolve(args.engines)
     init_cuda()
     gpu0 = gpu_memory_used_mb()
-    det = TrtEngine(engine_path(onnx_dir / onnx_name("yolox"), eng_dir, args.precision))
+    det = TrtEngine(engine_path(onnx_dir / onnx_name(args.detector), eng_dir, args.precision))
     size_key, (dh, dw) = pick_depth_size(args.depth_model, args.depth_size)
     dep = open_depth_engine(args.depth_model, size_key, onnx_dir, eng_dir,
                             args.depth_precision or args.precision)
     d_scale = depth_scale(args.depth_model, dw, float(cfg.get("ground", {}).get("hfov_deg", 90.0)))
+    relative = args.depth_model in RELATIVE_MODELS
+    telemetry = Telemetry(args.height, args.pitch_down, args.telemetry) if relative else None
+    height_cfg = HeightConfig.from_dict(cfg.get("height", {}))
+    depth_input = midas_input if relative else dav2_input
     gpu_engines = gpu_memory_used_mb() - gpu0
 
     src = VideoSource(args.video, args.frames)
@@ -171,20 +192,31 @@ def main(argv=None) -> int:
         if not writer.isOpened():
             raise OSError(f"could not open video writer for {args.save}")
     keys = ["decode", "prep_yolox", "prep_depth", "gpu_yolox", "gpu_depth", "gpu_wait",
-            "decode_nms", "distance", "advise", "frame"]
+            "metres", "decode_nms", "distance", "advise", "frame"]
     times = {k: [] for k in keys}
     pending = None           # (frame, raw, ratio, depth) waiting for post-processing
+    no_depth_frames = 0
     n, fps_shown, t_start, t_prev = 0, 0.0, None, time.perf_counter()
     peak_gpu = gpu_memory_used_mb()
 
+    blank = np.full((dh, dw), np.nan, np.float32)    # shown when there is no depth
+
     def finish(item):
-        frame, raw, ratio, depth = item
+        nonlocal no_depth_frames
+        frame, raw, ratio, depth, state = item
+        keep = None
+        if relative:
+            t0 = time.perf_counter()
+            scaled = metres_from_height(depth, state.height_m, (fh, fw), height_cfg, state.pitch_down_deg)
+            depth, keep = scaled if scaled else (None, None)
+            no_depth_frames += depth is None
+            times["metres"].append((time.perf_counter() - t0) * 1e3)
         boxes = post(raw, ratio, depth, times)
-        decision = advise(depth, boxes, times) if advise else None
+        decision = advise(depth, boxes, times, keep) if advise else None
         if writer is not None or args.show:
             if decision is not None:
                 d, cmd, keep = decision
-                shown = compose(draw(frame, boxes, fps_shown, show_fps=False), depth, d, cmd,
+                shown = compose(draw(frame, boxes, fps_shown, show_fps=False), blank if depth is None else depth, d, cmd,
                                 advise.max_m, fps_shown, keep)
             else:
                 shown = draw(frame, boxes, fps_shown)
@@ -203,7 +235,7 @@ def main(argv=None) -> int:
             t0 = time.perf_counter()
             _, ratio = yolox_input(frame, YOLOX_SIZE, out=det.input())
             t1 = time.perf_counter()
-            dav2_input(frame, dh, dw, out=dep.input())
+            depth_input(frame, dh, dw, out=dep.input())
             t2 = time.perf_counter()
             det.launch()
             dep.launch()
@@ -214,7 +246,8 @@ def main(argv=None) -> int:
             times["gpu_yolox"].append(det.sync())
             times["gpu_depth"].append(dep.sync())
             t4 = time.perf_counter()
-            pending = (frame, det.output("raw").copy(), ratio, dep.output("depth")[0] * d_scale)
+            pending = (frame, det.output("raw").copy(), ratio, dep.output("depth")[0] * d_scale,
+                       telemetry[n] if relative else None)
             if args.no_pipeline:
                 finish(pending)
                 pending = None
@@ -247,6 +280,8 @@ def main(argv=None) -> int:
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
     print(f"frames {n} ({fw}x{fh}), depth input {dh}x{dw}, {args.depth_precision or args.precision}, "
           f"pipeline {'off' if args.no_pipeline else 'on'}")
+    if relative:
+        print(f"frames without usable depth: {no_depth_frames}")
     print(f"end-to-end: {fps:.1f} FPS over {timed} frames (first {WARMUP} skipped as warm-up)")
     print(f"GPU memory: engines + buffers {gpu_engines:.0f} MB; whole GPU in use (all processes) "
           f"peak {peak_gpu:.0f} MB")

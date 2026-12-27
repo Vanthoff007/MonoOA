@@ -1,4 +1,4 @@
-"""YOLOX-Nano detector (upstream code from third_party/YOLOX)."""
+"""YOLOX detector (upstream code from third_party/YOLOX)."""
 import numpy as np
 import torch
 import torch.nn as nn
@@ -29,10 +29,11 @@ class YoloxDetector:
             raise ValueError(f"detector.keep_classes has unknown names: {sorted(unknown)}")
 
         in_channels = [256, 512, 1024]
+        depthwise = bool(d.get("depthwise", True))   # True for Nano, False for Tiny
         backbone = YOLOPAFPN(d["depth_mult"], d["width_mult"], in_channels=in_channels,
-                             act="silu", depthwise=True)
+                             act="silu", depthwise=depthwise)
         head = YOLOXHead(self.num_classes, d["width_mult"], in_channels=in_channels,
-                         act="silu", depthwise=True)
+                         act="silu", depthwise=depthwise)
         model = YOLOX(backbone, head)
         for m in model.modules():  # same BatchNorm settings the weights were trained with
             if isinstance(m, nn.BatchNorm2d):
