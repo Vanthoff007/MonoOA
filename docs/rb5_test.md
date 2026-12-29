@@ -28,7 +28,7 @@ uv pip install --python <sdk env>/bin/python numpy==1.26.4 onnx==1.19.1 onnxrunt
 
 ## 2. Prepare the models and the test set (project environment)
 
-Needs the ONNX files from `export_onnx.py` and `export_vda.py` (see README).
+Needs the ONNX files from `export_onnx.py` and `export_vda.py` (see `usage.md`).
 
 ```bash
 .venv/bin/python code/realtime/prepare_snpe.py --models yolox vda1 --check

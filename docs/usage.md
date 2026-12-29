@@ -1,0 +1,185 @@
+# Usage
+
+All commands, run from the top folder of the repository. Install everything first: `setup.md`. The idea and the results are
+in the main `README.md`.
+
+## Run on a single image
+
+This is the first, CPU-only version: YOLOX-Nano, MobileSAM and a depth model on one picture, objects with distances out.
+For video and commands see "Real-time video pipeline" below.
+
+    .venv/bin/python code/main.py --image data/diode/val/outdoor/<...>.png --out outputs/
+    .venv/bin/python code/main.py --image <img> --depth midas      # relative depth, no metres
+    .venv/bin/python code/main.py --image <img> --no-segment       # boxes only, faster
+
+### How the distance is computed
+
+For each detected object the pipeline takes the depth pixels inside its MobileSAM mask
+(or the inner part of its box when segmentation is off) and reports a low percentile
+(default 10th) of the metric depth: an estimate of the nearest surface of that object.
+MiDaS gives relative inverse depth only, so its numbers are not metres.
+
+## Ablation
+
+    .venv/bin/python code/evaluation/run_ablation.py --quick   # smoke test
+    .venv/bin/python code/evaluation/run_ablation.py           # full run, writes outputs/ablation/report.md
+
+Fair depth check (Depth Anything V2 re-scaled per image like MiDaS, boxes only, about 15 min on a laptop CPU):
+
+    .venv/bin/python code/evaluation/eval_diode.py --depths dav2_vits midas --no-masks --tag fair
+    .venv/bin/python code/evaluation/report.py
+
+## Real-time video pipeline (NVIDIA GPU, TensorRT)
+
+YOLOX-Tiny + MiDaS v2.1 Small (the default since 2026-12-26, because it is the pair that holds
+10 FPS on the RB5) on video, both as TensorRT FP16 engines
+running at the same time on separate CUDA streams; distance per object from the inner box.
+Needs an NVIDIA GPU and the TensorRT lines in `requirements.txt`.
+
+MiDaS gives no metres of its own. They come from the flight height: a plane at that height is fitted
+to the ground in the lower part of the picture. So the default needs `--height <metres>` or
+`--telemetry <csv>` (columns `height_m` and optionally `pitch_down_deg`, one row per frame), fairly
+flat ground in view, and a camera that is level or whose tilt is known. When the height is missing or
+no ground is found the command is STOP. The old default needs none of this and is more accurate, but
+is far too slow for the RB5: `--depth-model vda1 --detector yolox`. Numbers: `rb5_ablation.md`.
+
+    # 1. export static-shape ONNX (runs the upstream model code once)
+    .venv/bin/python code/realtime/export_onnx.py
+    .venv/bin/python code/realtime/export_vda.py
+    # 2. PyTorch FP32 reference on 50 frames, for the accuracy check
+    .venv/bin/python code/realtime/make_reference.py --video <path to video>
+    # 3. build TensorRT engines (tied to this GPU and TensorRT version)
+    .venv/bin/python code/realtime/build_engines.py
+    # 4. compare engines with the FP32 reference (YOLOX-Nano and Depth Anything V2; the Video Depth
+    #    Anything engine was checked against a CPU run of its ONNX file)
+    .venv/bin/python code/realtime/check_engines.py
+    # 5. run and benchmark on a video
+    .venv/bin/python code/realtime/run_video.py --video <path to video> --height 2.7 [--save out.mp4]
+
+The ONNX files use opset 17 and no custom ops so the same files can be converted for
+the Qualcomm RB5.
+
+### GPU mode (more accurate, needs a good GPU)
+
+`--mode gpu` runs RF-DETR Large (896 x 896) + Video Depth Anything Small instead. It finds far more people
+(AP50 90.4 against 68.8) and needs no flight height, but is about 9 times slower: 19 FPS against 171 FPS on an
+NVIDIA RTX A500 laptop GPU, with 268 MB of GPU memory against 102 MB. The default stays `--mode edge`; this mode
+is not meant for the RB5. Numbers: `best_accuracy.md`.
+
+    # RF-DETR is exported once, in its own environment; running it needs no new library
+    uv venv outputs/rfdetr_env
+    uv pip install -p outputs/rfdetr_env "rfdetr[onnx]==1.14.1"
+    outputs/rfdetr_env/bin/python code/realtime/export_rfdetr.py
+    .venv/bin/python code/realtime/export_vda.py
+    .venv/bin/python code/realtime/build_engines.py --names rfdetr_large_896.onnx
+    .venv/bin/python code/realtime/run_video.py --video <path to video> --mode gpu [--advise] [--save out.mp4]
+
+## Qualcomm RB5 (SNPE)
+
+`code/rb5/` is the whole pipeline in C++: MiDaS Small on the GPU (16-bit), YOLOX-Tiny on the DSP (8-bit), then
+metres from the flight height and one command per frame. It holds 10 frames per second on the board (2026-12-26).
+It reads recorded frames only: no camera capture and no link to a flight controller yet. The board gets hot, so
+runs stop at 85 C.
+
+`code/realtime/prepare_snpe.py` and `prepare_dsp.py` prepare the models, `prepare_rb5.py` writes
+the settings and test frames for the board.
+Steps: `rb5_test.md`. Results and limits: `rb5_ablation.md`. Qualcomm's SDK is closed software and is
+not included.
+
+## Forward-view demo (drone commands)
+
+`run_video.py --advise` reads a forward-facing video and prints one command per frame in the
+top-left corner (FORWARD, SLOW, LEFT, RIGHT, UP or STOP), with detections on the left and the
+depth map with per-sector distances on the right. It is advice only; nothing is sent to a drone.
+
+```bash
+.venv/bin/python code/realtime/run_video.py --video <forward video> --height 2.7 --advise --save outputs/realtime/demo.mp4 --log outputs/realtime/commands.csv
+```
+
+The ground (road, grass) is found by fitting a plane to the depth and is not counted as an
+obstacle; it is tinted green in the depth view. Thresholds are under `advisor:` and `ground:` in
+`code/configs/default.yaml`. To score the commands against true depth (TartanAir `.npy` or AirSim
+`.pfm`, or compressed `.npz`), run `code/realtime/check_advisor.py --images <frames> --depth <true depth> --height <metres>`. To record a
+test video in AirSim, see `airsim_recording.md` (written to be used on its own, outside
+this repo). For a handed-over AirSim run folder (`images/` with `.png` colour and `.pfm` depth):
+
+```bash
+.venv/bin/python code/tools/airsim_run.py <run>          # links colour/ and depth/, writes <run>/run.mp4
+.venv/bin/python code/realtime/run_video.py --video <run>/run.mp4 --height 2.7 --advise --save outputs/airsim/run_demo.mp4 --log outputs/airsim/run_commands.csv
+.venv/bin/python code/realtime/check_advisor.py --images <run>/colour --depth <run>/depth --height 2.7 --out outputs/airsim/run_check.md
+```
+
+To save disk space, true-depth files can be replaced with lossless `.npz` copies (about 5x to 8x
+smaller for TartanAir and AirSim). Each copy is checked bit for bit before its original is deleted:
+
+```bash
+.venv/bin/python code/tools/compress_depth.py data/airsim3m data/tartanair
+```
+
+### Other depth models (being tested)
+
+Results for all depth options, with speed and memory: `depth_comparison.md`.
+
+#### Metric3D v2 ViT-S
+
+Metric3D (BSD-2-Clause, 150 MB weights) predicts depth for a camera with a 1000 px focal length;
+the pipeline rescales it with the real focal length (`ground.hfov_deg`, 90 deg here). Export and
+build once (the export runs upstream model code, on the CPU; no mmcv needed):
+
+```bash
+.venv/bin/python code/realtime/export_metric3d.py
+.venv/bin/python code/realtime/build_engines.py --names metric3d_vits_420x560.onnx metric3d_vits_336x448.onnx
+```
+
+Then add `--depth-model metric3d` (optionally `--depth-size 448` or `616`; build
+`metric3d_vits_616x812.onnx` after `export_metric3d.py --sizes 616`) to `run_video.py` or
+`check_advisor.py`.
+
+#### Metric Video Depth Anything Small
+
+Apache-2.0, 116 MB weights in `models/video_depth_anything/` (checksum in `models/SHA256SUMS`),
+code pinned in `third_party/Video-Depth-Anything`. The export needs `einops` (in
+`requirements.txt`). It writes a one-frame graph and a streaming graph with 31 frames of memory:
+
+```bash
+.venv/bin/python code/realtime/export_vda.py
+.venv/bin/python code/realtime/build_engines.py --names vda_vits_metric_392x518_single.onnx
+.venv/bin/python code/realtime/build_engines.py --fp32 --names vda_vits_metric_392x518_single.onnx vda_vits_metric_392x518_stream.onnx
+```
+
+Use `--depth-model vda1` (one frame, FP16), or `--depth-model vda` with `--depth-precision fp32`
+for `run_video.py` (`--precision fp32` for `check_advisor.py`): the streaming engine builds in FP32
+only for now.
+
+### Repeatable tests
+
+Commands are deterministic: the same video and config give byte-identical command logs. Speed is
+not (power source, CPU governor, GPU clock and temperature change it), so benchmark with repeats
+and keep the machine state with the result:
+
+```bash
+.venv/bin/python code/tools/tartanair_sample.py data/tartanair/extracted/neighborhood/Easy data/tartanair/sample10
+.venv/bin/python code/realtime/check_advisor.py --depth-model vda1 --images data/tartanair/sample10/img --depth data/tartanair/sample10/dep --out outputs/tartanair/all_check.md
+.venv/bin/python code/realtime/bench.py --video <video> --height 2.7 --repeats 5 --out outputs/realtime/bench.md
+```
+
+For the fairest speed numbers: laptop on mains power, CPU governor `performance`, nothing else
+using the GPU, and compare only reports from the same engine files (their SHA-256 is in the report).
+
+## Top-down detector (person, tree, building)
+
+YOLOX-Nano trained on COCO finds almost nothing in straight-down drone video. `code/aerial/` builds a
+3-class training set from top-down sources and fine-tunes YOLOX with the upstream trainer.
+
+1. Get the data (not in this repo): VisDrone2019-DET train and val (github.com/VisDrone/VisDrone-Dataset,
+   1.44 GB + 0.07 GB) and the Semantic Drone Dataset (TU Graz, application form). Both are for
+   non-commercial use; check their terms before sharing anything trained on them.
+2. Pick frames from your own flights to label (one per second by default), label them in a tool
+   such as CVAT and export COCO json:
+   `python code/aerial/sample_frames.py <video> --out <frames folder>`
+3. Build the set: `python code/aerial/build_dataset.py --out <data>/aerial --visdrone-train ... --visdrone-val ... --sdd-images ... --sdd-labels ... --sdd-class-dict ... --own-coco ... --own-images ...`
+   (each source is optional; settings in `code/configs/aerial.yaml`).
+4. Train (needs a CUDA build of PyTorch):
+   `AERIAL_DATA_DIR=<data>/aerial python third_party/YOLOX/tools/train.py -f code/aerial/yolox_aerial.py -d 1 -b 16 --fp16 -c models/yolox/yolox_nano.pth`
+
+Trained weights follow the training data's licence, not this repo's Apache-2.0 licence.
