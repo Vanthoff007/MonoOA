@@ -11,9 +11,9 @@ All numbers below were measured; nothing is estimated.
 | m3 | Metric3D v2 ViT-S | 420 x 560 | FP16, 87.8 MB | BSD-2-Clause |
 | m3616 | Metric3D v2 ViT-S at its upstream input height | 616 x 812 | FP16, 95.7 MB | BSD-2-Clause |
 | vda1 | Metric Video Depth Anything Small, one frame at a time | 392 x 518 | FP16, 69.2 MB | Apache-2.0 |
-| vda | the same model streaming, with memory of the last 31 frames (upstream rule) | 392 x 518 | FP32 only, 137.5 + 143.1 MB (ISSUE #35) | Apache-2.0 |
+| vda | the same model streaming, with memory of the last 31 frames (upstream rule) | 392 x 518 | FP32 only, 137.5 + 143.1 MB | Apache-2.0 |
 
-`_x1.5` / `_x1.0` is the advisor's safety margin (ISSUE #30).
+`_x1.5` / `_x1.0` is the advisor's safety margin.
 
 ## Command agreement with true depth
 
@@ -62,7 +62,7 @@ two runs each (both runs agreed to 0.2 FPS; first run shown).
   open streets (over-cautious) and misses obstacles on TartanAir (32 % unsafe). It is also 4.7x slower than dav2.
 - **Streaming vda scored worse than vda1**, which is not what upstream reports. Our streaming engine matches a CPU
   run of the exported graph frame by frame, so the wrapper follows the graph; whether the export caches the same
-  tensors as upstream is not yet checked against upstream PyTorch (ISSUE #35). Treat this result as unconfirmed.
+  tensors as upstream is not yet checked against upstream PyTorch. Treat this result as unconfirmed.
 - On the fence run the drone flies over a fence lower than the camera; the "true" command comes from the depth
   advisor, so some "unsafe" frames there may not be real dangers.
 

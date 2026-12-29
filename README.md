@@ -70,8 +70,6 @@ Each model is explained in `docs/architecture.md`; the measurements are in `docs
 - The link to a flight controller.
 - Tests on real flights and longer runs with the drone's own cooling.
 
-Known problems and open questions are in `ISSUE.md`, the full feature list in `FEATURES.md`.
-
 ## Layout
 
     docs/architecture.md    the pipeline and how each model is built (PDF: docs/architecture.pdf)
@@ -156,7 +154,7 @@ is far too slow for the RB5: `--depth-model vda1 --detector yolox`. Numbers: `do
     # 3. build TensorRT engines (tied to this GPU and TensorRT version)
     .venv/bin/python code/realtime/build_engines.py
     # 4. compare engines with the FP32 reference (YOLOX-Nano and Depth Anything V2; the Video Depth
-    #    Anything engine was checked against a CPU run of its ONNX file, ISSUE #35)
+    #    Anything engine was checked against a CPU run of its ONNX file)
     .venv/bin/python code/realtime/check_engines.py
     # 5. run and benchmark on a video
     .venv/bin/python code/realtime/run_video.py --video <path to video> --height 2.7 [--save out.mp4]
@@ -254,7 +252,7 @@ code pinned in `third_party/Video-Depth-Anything`. The export needs `einops` (in
 
 Use `--depth-model vda1` (one frame, FP16), or `--depth-model vda` with `--depth-precision fp32`
 for `run_video.py` (`--precision fp32` for `check_advisor.py`): the streaming engine builds in FP32
-only for now (ISSUE #35).
+only for now.
 
 ### Repeatable tests
 

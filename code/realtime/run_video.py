@@ -64,7 +64,7 @@ def parse_args(argv=None):
     p.add_argument("--precision", default="fp16", choices=["fp16", "fp16all", "fp32"])
     p.add_argument("--depth-precision", choices=["fp16", "fp16all", "fp32"],
                    help="depth engine precision if different from --precision (vda streaming "
-                        "builds in fp32 only for now, ISSUE #35)")
+                        "builds in fp32 only for now)")
     p.add_argument("--frames", type=int, default=0, help="stop after this many frames (0 = all)")
     p.add_argument("--no-pipeline", action="store_true", help="do not overlap CPU and GPU work")
     p.add_argument("--save", help="write an annotated video here")

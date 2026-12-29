@@ -67,7 +67,7 @@ advisor:               # forward-view demo (run_video.py --advise); advice only,
   person_stop_m: 15.0  # a person in the path closer than this blocks it
   display_max_m: 40.0 # depth colour scale in the demo video (display only)
   min_cell_fraction: 0.01  # a sector needs this share of above-ground pixels to count
-  distance_margin: 1.5 # all thresholds x 1.5: the depth model reads ~1.34x too far (ISSUE #30)
+  distance_margin: 1.5 # all thresholds x 1.5: the depth model reads ~1.34x too far
   stats_stride: 2      # every 2nd pixel per axis for sector statistics (4x fewer pixels)
   hold_frames: 3       # a new command must repeat this many frames before it is shown (STOP is immediate)
 
